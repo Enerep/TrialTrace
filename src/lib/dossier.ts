@@ -24,9 +24,11 @@ export async function buildDossier(input: { drug?: string | null; condition?: st
 
   // 1. Drug identity (ChEMBL) — runs in parallel with the registry search.
   let drug: DrugIdentity | null = null;
+  let chemblFailed = false;
   if (drugQ) progress("identity", `Resolving “${drugQ}” in ChEMBL`);
   const drugPromise = drugQ
     ? resolveDrug(drugQ).catch((e: unknown) => {
+        chemblFailed = true;
         warnings.push(`ChEMBL lookup failed (${(e as Error).message}). Approved-indication checks are unavailable, so on/off-label status is unknown.`);
         return null;
       })
@@ -47,7 +49,7 @@ export async function buildDossier(input: { drug?: string | null; condition?: st
   const version = await versionPromise;
 
   drug = await drugPromise;
-  if (drugQ && !drug) warnings.push(`“${drugQ}” was not found in ChEMBL. Trials were matched by name only, and approval status is unknown.`);
+  if (drugQ && !drug && !chemblFailed) warnings.push(`“${drugQ}” was not found in ChEMBL. Trials were matched by name only, and approval status is unknown.`);
   if (drug && drug.maxPhase !== null && drug.maxPhase < 4) {
     warnings.push(`${drug.name} is not an approved drug according to ChEMBL (max phase ${drug.maxPhase}), so these trials are development attempts, not repurposing.`);
   }
