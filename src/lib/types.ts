@@ -1,0 +1,222 @@
+/**
+ * Core domain model. Everything the UI shows is derived from these records,
+ * and every derived field keeps a pointer back to the source text it came from.
+ */
+
+/** Categories for the free-text "why stopped" field. Multi-label. */
+export type StopReason =
+  | "safety"
+  | "efficacy" // futility / lack of efficacy
+  | "benefit" // stopped early because it worked / met endpoint
+  | "external" // superseded by outside evidence or changed standard of care
+  | "enrollment"
+  | "funding"
+  | "business" // sponsor / strategic / commercial decision
+  | "logistics" // PI left, drug supply, operational problems
+  | "regulatory"
+  | "covid" // disrupted by the COVID-19 pandemic
+  | "other";
+
+export interface ReasonMatch {
+  reason: StopReason;
+  /** [start, end) character offsets into the original text. */
+  start: number;
+  end: number;
+  /** The matched text, for display and audit. */
+  text: string;
+}
+
+export interface StopReasonResult {
+  text: string;
+  reasons: StopReason[];
+  primary: StopReason | null;
+  matches: ReasonMatch[];
+}
+
+/** Interpretation of the posted primary-outcome statistical analyses. */
+export type PrimaryResult =
+  | "null" // every posted superiority-type primary analysis has p ≥ 0.05
+  | "significant" // at least one primary analysis has p < 0.05 (direction NOT interpreted)
+  | "noninferiority" // only non-inferiority / equivalence analyses posted (not interpreted)
+  | "descriptive" // results posted, but no statistical test on primary outcome
+  | "none"; // no results posted
+
+export interface PostedAnalysis {
+  outcome: string;
+  pValueText: string;
+  pValue: number | null;
+  method?: string;
+  paramType?: string;
+  paramValue?: string;
+  ciLower?: string;
+  ciUpper?: string;
+  nonInferiorityType?: string;
+}
+
+/**
+ * The trial-level verdict: what this record tells a repurposing researcher.
+ * Deliberately conservative — see /methodology.
+ */
+export type Verdict =
+  | "safety_stop"
+  | "efficacy_stop"
+  | "null_result"
+  | "superseded"
+  | "not_tested" // ended for non-scientific reasons: the hypothesis was never answered
+  | "stopped_unclear"
+  | "significant"
+  | "early_benefit"
+  | "published" // completed; outcome lives in a linked publication
+  | "silent" // completed; no posted results and no linked publication
+  | "ongoing"
+  | "lapsed"; // status not verified for 2+ years
+
+export type VerdictFamily = "negative" | "untested" | "signal" | "elsewhere" | "unknown" | "ongoing";
+
+/**
+ * exact     — the condition IS an approved indication (ChEMBL max phase 4 for this indication)
+ * narrower  — the condition is a MeSH subtype of an approved indication (e.g. type 1 diabetes under
+ *             "Diabetes Mellitus"). Often still off-label in practice, so shown separately.
+ * none      — unrelated to any approved indication: a repurposing attempt
+ */
+export type ApprovalRelation = "exact" | "narrower" | "none";
+
+/** The role the queried drug plays in a trial. */
+export type DrugRole = "investigational" | "background" | "comparator" | "unmatched";
+
+export interface Publication {
+  pmid: string | null;
+  citation: string;
+  /** RESULT = provided by sponsor as results; DERIVED = auto-linked by NLM via NCT number. */
+  type: "RESULT" | "DERIVED";
+}
+
+export interface MeshTerm {
+  id: string;
+  term: string;
+}
+
+export interface Intervention {
+  type: string;
+  name: string;
+  otherNames: string[];
+}
+
+export interface ArmGroup {
+  label: string;
+  type: string | null;
+  interventionNames: string[];
+}
+
+/** A trial as normalised from the registry, before any query-specific interpretation. */
+export interface Trial {
+  nctId: string;
+  title: string;
+  acronym: string | null;
+  status: string; // registry overallStatus, e.g. TERMINATED
+  whyStopped: string | null;
+  phases: string[];
+  enrollment: number | null;
+  enrollmentType: "ACTUAL" | "ESTIMATED" | null;
+  startDate: string | null;
+  primaryCompletionDate: string | null;
+  completionDate: string | null;
+  lastUpdate: string | null;
+  statusVerified: string | null;
+  sponsor: string | null;
+  sponsorClass: string | null;
+  conditions: string[];
+  conditionMesh: MeshTerm[];
+  conditionAncestors: MeshTerm[];
+  interventions: Intervention[];
+  interventionMesh: MeshTerm[];
+  arms: ArmGroup[];
+  allocation: string | null;
+  masking: string | null;
+  primaryPurpose: string | null;
+  hasResults: boolean;
+  primaryOutcomes: string[];
+  analyses: PostedAnalysis[];
+  publications: Publication[];
+}
+
+/** A trial interpreted for a specific query. */
+export interface AssessedTrial extends Trial {
+  role: DrugRole;
+  roleNote: string;
+  /** For drug queries: true if the trial's condition is NOT an approved indication of the drug (nor a subtype of one). */
+  offLabel: boolean | null;
+  /** How the trial's condition relates to the drug's approved indications. null = unknown. */
+  approval: ApprovalRelation | null;
+  stop: StopReasonResult | null;
+  primaryResult: PrimaryResult;
+  verdict: Verdict;
+  verdictNotes: string[];
+  /** Drugs (other than the queried one) in the trial, for combination context. */
+  coInterventions: string[];
+  /** Therapeutic area derived from MeSH ancestors. */
+  area: string;
+  /** Condition mode only: every drug tested in the trial, with its role and approval context. */
+  drugs: TrialDrug[];
+}
+
+export interface TrialDrug {
+  key: string;
+  label: string;
+  role: DrugRole;
+  chemblId: string | null;
+  /** How the trial's condition relates to this drug's approved indications. null = unknown. */
+  approval: ApprovalRelation | null;
+  /** Is this drug approved for anything (ChEMBL max phase 4)? null = unknown. */
+  approvedAnywhere: boolean | null;
+}
+
+export interface DrugIdentity {
+  query: string;
+  chemblId: string | null;
+  name: string;
+  maxPhase: number | null;
+  firstApproval: number | null;
+  synonyms: string[];
+  approvedIndications: MeshTerm[];
+  mechanisms: { action: string; target: string | null }[];
+  /**
+   * Approved salt/forms merged in because ChEMBL does not link them to this record
+   * (e.g. "Lithium" → Lithium Carbonate, Lithium Citrate). Shown to the user for transparency.
+   */
+  relatedForms: { chemblId: string; name: string }[];
+}
+
+export interface Coverage {
+  source: string;
+  searched: string;
+  retrieved: number;
+  totalAvailable: number | null;
+  truncated: boolean;
+  /** Human explanation of what was left out, when truncated. */
+  note?: string;
+  asOf: string;
+}
+
+export type QueryMode = "pair" | "drug" | "condition";
+
+export interface Dossier {
+  version: 1;
+  generatedAt: string;
+  classifierVersion: string;
+  /** ClinicalTrials.gov data version (date the registry snapshot was built), if reported. */
+  registryVersion: string | null;
+  mode: QueryMode;
+  query: { drug: string | null; condition: string | null };
+  drug: DrugIdentity | null;
+  conditionResolved: MeshTerm | null;
+  trials: AssessedTrial[];
+  coverage: Coverage[];
+  warnings: string[];
+  blindSpots: { label: string; url: string | null; why: string }[];
+}
+
+export type ProgressEvent =
+  | { type: "progress"; step: string; detail?: string }
+  | { type: "result"; dossier: Dossier }
+  | { type: "error"; message: string };

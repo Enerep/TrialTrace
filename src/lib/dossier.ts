@@ -1,0 +1,308 @@
+import type { ApprovalRelation, AssessedTrial, Coverage, Dossier, DrugIdentity, MeshTerm, QueryMode, Trial, TrialDrug } from "./types";
+import { classifyStopReason, CLASSIFIER_VERSION } from "./classify/stopReasons";
+import { summarisePrimaryResult } from "./classify/results";
+import { assignVerdict } from "./classify/verdict";
+import { assignRole, buildDrugMatcher } from "./classify/role";
+import { therapeuticArea } from "./classify/areas";
+import { getRegistryVersion, searchTrials, ctgovWebUrl } from "./sources/ctgov";
+import { resolveDrug, resolveDrugsBatch, titleCase, type BatchDrugInfo } from "./sources/chembl";
+import { UpstreamError } from "./sources/http";
+
+export const LIMITS = { pair: 1000, drug: 3000, condition: 3000 } as const;
+
+type Progress = (step: string, detail?: string) => void;
+
+export async function buildDossier(input: { drug?: string | null; condition?: string | null }, progress: Progress = () => {}): Promise<Dossier> {
+  const drugQ = clean(input.drug);
+  const condQ = clean(input.condition);
+  if (!drugQ && !condQ) throw new Error("Enter a drug, a condition, or both.");
+  const mode: QueryMode = drugQ && condQ ? "pair" : drugQ ? "drug" : "condition";
+
+  const warnings: string[] = [];
+  const coverage: Coverage[] = [];
+  const now = new Date().toISOString();
+
+  // 1. Drug identity (ChEMBL) — runs in parallel with the registry search.
+  let drug: DrugIdentity | null = null;
+  if (drugQ) progress("identity", `Resolving “${drugQ}” in ChEMBL`);
+  const drugPromise = drugQ
+    ? resolveDrug(drugQ).catch((e: unknown) => {
+        warnings.push(`ChEMBL lookup failed (${(e as Error).message}). Approved-indication checks are unavailable, so on/off-label status is unknown.`);
+        return null;
+      })
+    : Promise.resolve(null);
+
+  // 2. Registry search
+  progress("registry", "Querying ClinicalTrials.gov");
+  const versionPromise = getRegistryVersion();
+  const search = await searchTrials({
+    drug: drugQ,
+    condition: condQ,
+    drugInterventionsOnly: mode === "condition",
+    maxStudies: LIMITS[mode],
+    onPage: (n, total) => progress("registry", `Retrieved ${n.toLocaleString("en-US")}${total ? ` of ${total.toLocaleString("en-US")}` : ""} trials`),
+  }).catch((e: unknown) => {
+    throw e instanceof UpstreamError ? e : new UpstreamError("ClinicalTrials.gov", (e as Error).message);
+  });
+  const version = await versionPromise;
+
+  drug = await drugPromise;
+  if (drugQ && !drug) warnings.push(`“${drugQ}” was not found in ChEMBL. Trials were matched by name only, and approval status is unknown.`);
+  if (drug && drug.maxPhase !== null && drug.maxPhase < 4) {
+    warnings.push(`${drug.name} is not an approved drug according to ChEMBL (max phase ${drug.maxPhase}), so these trials are development attempts, not repurposing.`);
+  }
+
+  coverage.push({
+    source: "ClinicalTrials.gov",
+    searched: [drugQ && `intervention: “${drugQ}”`, condQ && `condition: “${condQ}”`, "interventional studies", mode === "condition" && "drug/biological interventions"]
+      .filter(Boolean)
+      .join(" · "),
+    retrieved: search.trials.length,
+    totalAvailable: search.total,
+    truncated: search.truncated,
+    note: search.truncated ? `Only the ${search.trials.length.toLocaleString("en-US")} most relevant trials were analysed. Narrow the search for full coverage.` : undefined,
+    asOf: version?.dataTimestamp ?? now,
+  });
+  if (search.truncated) {
+    warnings.push(
+      `This search matched ${search.total?.toLocaleString("en-US")} trials. Only the ${search.trials.length.toLocaleString("en-US")} most relevant were analysed. Narrow the search to see everything.`,
+    );
+  }
+
+  // 3. Interpret each trial
+  progress("classify", `Classifying ${search.trials.length.toLocaleString("en-US")} trial outcomes`);
+  const matcher = drugQ ? buildDrugMatcher(drug ? [...drug.synonyms, drug.name] : [drugQ]) : null;
+  const approvedIds = new Set((drug?.approvedIndications ?? []).map((m) => m.id));
+  const lineage = lineageIndex(search.trials);
+  const resolvedCondition = condQ ? resolveCondition(condQ, search.trials) : null;
+
+  let trials: AssessedTrial[] = search.trials.map((t) => {
+    const base = assess(t);
+    if (!matcher) return base;
+    const role = assignRole(t, matcher);
+    const approval = drug && approvedIds.size > 0 ? approvalRelation(primaryConditionOf(t, resolvedCondition), t, approvedIds, lineage) : null;
+    return {
+      ...base,
+      role: role.role,
+      roleNote: role.note,
+      coInterventions: role.coInterventions,
+      approval,
+      offLabel: approval === null ? null : approval === "none",
+    };
+  });
+
+  // 4. Condition mode: who was tested, and was it a repurposing attempt?
+  if (mode === "condition") {
+    trials = trials.map((t) => ({ ...t, drugs: extractDrugs(t) }));
+    const freq = new Map<string, number>();
+    for (const t of trials) for (const d of t.drugs) freq.set(d.key, (freq.get(d.key) ?? 0) + 1);
+    const top = [...freq.entries()].sort((a, b) => b[1] - a[1]).slice(0, 150).map(([k]) => k);
+    progress("approvals", `Checking approval status of ${top.length} drugs in ChEMBL`);
+    let info = new Map<string, BatchDrugInfo>();
+    try {
+      info = await resolveDrugsBatch(top);
+    } catch (e) {
+      warnings.push(`ChEMBL batch lookup failed (${(e as Error).message}). Approval status is unknown for these drugs.`);
+    }
+    trials = trials.map((t) => ({
+      ...t,
+      drugs: t.drugs.map((d) => {
+        const hit = info.get(d.key.toUpperCase());
+        if (!hit) return d;
+        const ids = new Set(hit.approved.map((m) => m.id));
+        return {
+          ...d,
+          label: hit.name,
+          chemblId: hit.chemblId,
+          approvedAnywhere: hit.maxPhase === 4,
+          // An unapproved drug has no approved indications, so any use is "none" (development, not repurposing).
+          approval: ids.size > 0 ? approvalRelation(primaryConditionOf(t, resolvedCondition), t, ids, lineage) : hit.maxPhase === 4 ? null : "none",
+        };
+      }),
+    }));
+    coverage.push({
+      source: "ChEMBL",
+      searched: `Approved indications (max phase 4) for the ${top.length} most-tested drugs, matched by exact name`,
+      retrieved: info.size,
+      totalAvailable: freq.size,
+      truncated: freq.size > top.length,
+      note: `Approval status checked for ${top.length} of ${freq.size} drugs; ${info.size} matched a ChEMBL record. Unmatched drugs (mostly development codes) show no approval badge.`,
+      asOf: now,
+    });
+  } else if (drug) {
+    coverage.push({
+      source: "ChEMBL",
+      searched: `Molecule ${drug.chemblId}: synonyms, approved indications, mechanism`,
+      retrieved: drug.approvedIndications.length,
+      totalAvailable: null,
+      truncated: false,
+      asOf: now,
+    });
+  }
+
+  progress("assemble", "Assembling dossier");
+  // Ancestors were only needed for area / approval checks; drop them to keep the payload small.
+  trials = trials.map((t) => ({ ...t, conditionAncestors: [] }));
+  return {
+    version: 1,
+    generatedAt: now,
+    classifierVersion: CLASSIFIER_VERSION,
+    registryVersion: version?.dataTimestamp ?? null,
+    mode,
+    query: { drug: drugQ, condition: condQ },
+    drug,
+    conditionResolved: resolvedCondition,
+    trials,
+    coverage,
+    warnings,
+    blindSpots: blindSpots(drugQ, condQ),
+  };
+}
+
+// ---------------------------------------------------------------------------
+
+function assess(t: Trial): AssessedTrial {
+  const stop = classifyStopReason(t.whyStopped);
+  const primary = summarisePrimaryResult(t.hasResults, t.analyses);
+  const v = assignVerdict(t, stop, primary.result, primary.note);
+  return {
+    ...t,
+    role: "investigational",
+    roleNote: "",
+    offLabel: null,
+    approval: null,
+    stop,
+    primaryResult: primary.result,
+    verdict: v.verdict,
+    verdictNotes: v.notes.filter(Boolean),
+    coInterventions: [],
+    area: therapeuticArea(t.conditionMesh, t.conditionAncestors),
+    drugs: [],
+  };
+}
+
+/**
+ * MeSH id → its ancestor ids, learned from trials that list exactly one condition
+ * (the registry only gives ancestors for a trial's conditions combined).
+ */
+function lineageIndex(trials: Trial[]): Map<string, Set<string>> {
+  const idx = new Map<string, Set<string>>();
+  for (const t of trials) {
+    if (t.conditionMesh.length !== 1) continue;
+    const id = t.conditionMesh[0].id;
+    if (!idx.has(id)) idx.set(id, new Set(t.conditionAncestors.map((a) => a.id)));
+  }
+  return idx;
+}
+
+/** The condition a trial is "about" for this query: the searched condition if listed, else its first condition. */
+function primaryConditionOf(t: Trial, resolved: MeshTerm | null): MeshTerm | null {
+  if (resolved && t.conditionMesh.some((m) => m.id === resolved.id)) return resolved;
+  return t.conditionMesh[0] ?? null;
+}
+
+/**
+ * How does `condition` relate to a set of approved indications? Uses the condition's own MeSH
+ * lineage when known, so an ALS + dementia trial does not make a dementia drug "approved for ALS".
+ * Returns null when the trial has no MeSH-coded condition.
+ */
+function approvalRelation(condition: MeshTerm | null, t: Trial, approved: Set<string>, lineage: Map<string, Set<string>>): ApprovalRelation | null {
+  if (!condition) return null;
+  if (approved.has(condition.id)) return "exact";
+  let anc = lineage.get(condition.id);
+  // Lineage unknown: fall back to the trial's combined ancestors only when it has a single condition.
+  if (!anc && t.conditionMesh.length === 1) anc = new Set(t.conditionAncestors.map((a) => a.id));
+  if (anc && [...anc].some((id) => approved.has(id))) return "narrower";
+  return "none";
+}
+
+const PLACEBO = /\b(placebo|sham|vehicle|saline|standard (of )?care|usual care|best supportive care|no (intervention|treatment))\b/i;
+const DRUGLIKE = new Set(["DRUG", "BIOLOGICAL", "COMBINATION_PRODUCT", "GENETIC"]);
+
+/** Canonical drug entries for a trial (condition mode). Prefers the registry's MeSH mapping. */
+function extractDrugs(t: Trial): TrialDrug[] {
+  const out = new Map<string, TrialDrug>();
+  for (const iv of t.interventions) {
+    if (!DRUGLIKE.has(iv.type) || PLACEBO.test(iv.name)) continue;
+    const meshHit = t.interventionMesh.find((m) => {
+      const match = buildDrugMatcher([m.term]);
+      return match(iv.name) || iv.otherNames.some(match);
+    });
+    const label = meshHit ? meshHit.term : normaliseName(iv.name);
+    if (!label) continue;
+    const key = label.toLowerCase();
+    if (out.has(key)) continue;
+    const role = assignRole(t, buildDrugMatcher([label, iv.name]));
+    out.set(key, { key, label: titleCase(label), role: role.role === "unmatched" ? "investigational" : role.role, chemblId: null, approval: null, approvedAnywhere: null });
+  }
+  return [...out.values()];
+}
+
+function normaliseName(name: string): string {
+  return name
+    .replace(/\(.*?\)/g, " ")
+    .replace(/\b\d+([.,]\d+)?\s*(mg|mcg|µg|g|ml|iu|units?|%|mg\/kg|mg\/m2)\b.*$/i, " ")
+    .replace(/\b(tablets?|capsules?|oral|injection|infusion|solution|extended[- ]release|xr|er|sr|iv|po|low[- ]dose|high[- ]dose)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** The MeSH term for the searched condition: an exact name match if any trial uses one, else the most common first condition. */
+function resolveCondition(query: string, trials: Trial[]): MeshTerm | null {
+  const q = query.trim().toLowerCase();
+  for (const t of trials) {
+    const hit = t.conditionMesh.find((m) => m.term.toLowerCase() === q);
+    if (hit) return hit;
+  }
+  return mostCommonCondition(trials);
+}
+
+function mostCommonCondition(trials: Trial[]): MeshTerm | null {
+  const counts = new Map<string, { m: MeshTerm; n: number }>();
+  for (const t of trials) {
+    const m = t.conditionMesh[0];
+    if (!m) continue;
+    const c = counts.get(m.id) ?? { m, n: 0 };
+    c.n++;
+    counts.set(m.id, c);
+  }
+  return [...counts.values()].sort((a, b) => b.n - a.n)[0]?.m ?? null;
+}
+
+function blindSpots(drug: string | null, cond: string | null): Dossier["blindSpots"] {
+  const terms = [drug, cond].filter(Boolean).join(" ");
+  const pubmedTerm = [drug, cond].filter(Boolean).map((x) => `(${x})`).join(" AND ");
+  return [
+    {
+      label: "PubMed: case reports, small and unregistered studies",
+      url: `https://pubmed.ncbi.nlm.nih.gov/?${new URLSearchParams({ term: pubmedTerm })}`,
+      why: "Many investigator-led and off-label attempts were never registered. Only publications linked to a registered trial are included here.",
+    },
+    {
+      label: "Europe PMC: preprints and full text",
+      url: `https://europepmc.org/search?${new URLSearchParams({ query: terms })}`,
+      why: "Preprints, conference abstracts and full-text mentions are not searched.",
+    },
+    {
+      label: "EU Clinical Trials Register",
+      url: `https://www.clinicaltrialsregister.eu/ctr-search/search?${new URLSearchParams({ query: terms })}`,
+      why: "European trials registered only in the EU are not included.",
+    },
+    {
+      label: "WHO ICTRP: worldwide registries (ChiCTR, CTRI, ISRCTN, …)",
+      url: "https://trialsearch.who.int/",
+      why: "Trials registered only in national registries (China, India, Japan, Iran …) are not included. Search them manually.",
+    },
+    {
+      label: "ClinicalTrials.gov (same query)",
+      url: ctgovWebUrl(drug, cond),
+      why: "Open the same search on the registry to check it independently.",
+    },
+    { label: "Preclinical and negative animal data", url: null, why: "Not covered. Repurposing hypotheses often fail first in models, and those results are rarely registered anywhere." },
+  ];
+}
+
+function clean(s: string | null | undefined): string | null {
+  const t = (s ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+  return t.length ? t : null;
+}
