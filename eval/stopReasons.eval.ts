@@ -4,12 +4,34 @@
  * Scores the stop-reason classifier against the Open Targets curated dataset and prints the
  * results. With EVAL_WRITE=1 it also writes the held-out ("test") scores to
  * src/lib/classify/stopReasons.eval.json, which the methodology page displays.
+ *
+ * Every version whose held-out scores were published is kept in `history`, so readers can see
+ * how often the held-out half has been looked at (each look leaks a little information).
  */
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { CLASSIFIER_VERSION } from "../src/lib/classify/stopReasons";
 import { DATASET, FAMILIES, loadDataset, predict, scoreCategories, scoreFamilies, type Prediction } from "./stopReasons";
+
+const OUT = join(process.cwd(), "src/lib/classify/stopReasons.eval.json");
+
+interface HeldOutRun {
+  classifierVersion: string;
+  accuracy: number;
+  falseReassurance: { count: number; of: number; rate: number };
+  falseAlarm: { count: number; of: number; rate: number };
+}
+
+/** Earlier published held-out runs, plus the one about to be replaced if it was a different version. */
+function historyBefore(version: string): HeldOutRun[] {
+  if (!existsSync(OUT)) return [];
+  const prev = JSON.parse(readFileSync(OUT, "utf8"));
+  const history: HeldOutRun[] = prev.history ?? [];
+  if (prev.classifierVersion === version) return history;
+  const f = prev.test.families;
+  return [...history, { classifierVersion: prev.classifierVersion, accuracy: f.accuracy, falseReassurance: f.falseReassurance, falseAlarm: f.falseAlarm }];
+}
 
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`.padStart(6);
 
@@ -47,7 +69,9 @@ it("evaluates the stop-reason classifier", { timeout: 120_000 }, async () => {
       /** Tuning half, published only to show how much the rules fit the examples they were written from. */
       dev: { accuracy: scoreFamilies(dev).accuracy },
       test: { families: scoreFamilies(test), categories: scoreCategories(test) },
+      /** Earlier versions scored on the same held-out half, oldest first. */
+      history: historyBefore(CLASSIFIER_VERSION),
     };
-    writeFileSync(join(process.cwd(), "src/lib/classify/stopReasons.eval.json"), JSON.stringify(out, null, 2) + "\n");
+    writeFileSync(OUT, JSON.stringify(out, null, 2) + "\n");
   }
 });

@@ -203,6 +203,7 @@ const fmtInt = (n: number) => n.toLocaleString("en-US");
 /** Section 6: generated from src/lib/classify/stopReasons.eval.json, written by `EVAL_WRITE=1 npm run eval`. */
 function Accuracy() {
   const { families: f, categories } = evaluation.test;
+  const runs = [...evaluation.history, { classifierVersion: evaluation.classifierVersion, accuracy: f.accuracy, falseReassurance: f.falseReassurance, falseAlarm: f.falseAlarm }];
   const stats = [
     { value: pct(f.accuracy), label: "put in the right outcome family", sub: `${fmtInt(f.decidable)} held-out texts with a clear expert label` },
     { value: pct(f.falseReassurance.rate), label: "of failed trials called “never answered”", sub: `${f.falseReassurance.count} of ${f.falseReassurance.of}. The costly error: it reopens a failed idea.` },
@@ -290,8 +291,40 @@ function Accuracy() {
         <b>What this means.</b> Non-scientific stops are recognised well. Failures are harder: many are described in words the rules miss, and many say only “stopped after an interim
         analysis” or “on the data monitoring committee&rsquo;s recommendation”. The experts counted those as negative. TrialTrace does not infer a reason that isn&rsquo;t written down,
         so it shows them as <em>Stopped, reason unclear</em>, grouped with the unknowns rather than with “never answered”. Early benefit is rarely stated in words; posted p-values are a
-        better guide. About one failed trial in ten is still labelled “never answered”, usually when the text names a sponsor decision and phrases the scientific reason in a way the
-        rules don&rsquo;t catch. That is why every label shows the original text with the matched words highlighted.
+        better guide. {pct(f.falseReassurance.rate)} of failed trials are still labelled “never answered”. In the tuning half these were texts that phrase the scientific
+        reason in words the rules miss, while an operational word (“enrollment”, “feasibility”) is caught. That is why every label shows the original text with the matched
+        words highlighted.
+      </p>
+      <div className="not-prose my-5 overflow-x-auto rounded-2xl border border-line">
+        <table className="w-full min-w-[520px] text-left text-sm">
+          <caption className="sr-only">Every classifier version scored on the held-out texts</caption>
+          <thead className="bg-paper-2 text-xs text-muted">
+            <tr>
+              <th className="px-4 py-2.5 font-medium">Version</th>
+              <th className="px-3 py-2.5 text-right font-medium">Right family</th>
+              <th className="px-3 py-2.5 text-right font-medium">Failed → “never answered”</th>
+              <th className="px-3 py-2.5 text-right font-medium">Non-scientific → “evidence against”</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line bg-card">
+            {runs.map((r) => (
+              <tr key={r.classifierVersion} className={r.classifierVersion === evaluation.classifierVersion ? "font-semibold text-ink" : "text-ink-2"}>
+                <td className="px-4 py-2.5">
+                  <code>{r.classifierVersion.replace("stop-reasons/", "")}</code>
+                </td>
+                <td className="tabular px-3 py-2.5 text-right">{pct(r.accuracy)}</td>
+                <td className="tabular px-3 py-2.5 text-right">{pct(r.falseReassurance.rate)}</td>
+                <td className="tabular px-3 py-2.5 text-right">{pct(r.falseAlarm.rate)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p>
+        <b>How often the held-out half was used.</b> Every version scored on the held-out texts is listed above: {runs.length} so far.
+        Nobody read them one by one, but each score says a little about them, and a rule change made after seeing a score is slightly fitted to it. Version 2.0.0 cut most errors
+        but raised false “never answered” labels; 2.1.0 is a targeted fix for that, developed and checked on the tuning half before this half was scored once more. A fresh set of
+        recently labelled texts would give a fully clean test.
       </p>
       <p>
         On the half used for tuning, the rules score {pct(evaluation.dev.accuracy)}. The gap to the held-out {pct(f.accuracy)} shows how much they fit the examples they were written

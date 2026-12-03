@@ -1,5 +1,5 @@
 {
-  "classifierVersion": "stop-reasons/2.0.0",
+  "classifierVersion": "stop-reasons/2.1.0",
   "dataset": {
     "name": "opentargets/clinical_trial_reason_to_stop",
     "url": "https://huggingface.co/datasets/opentargets/clinical_trial_reason_to_stop",
@@ -19,13 +19,13 @@
     "families": {
       "n": 1892,
       "decidable": 1536,
-      "accuracy": 0.830078125,
+      "accuracy": 0.828125,
       "confusion": {
         "against": {
           "against": 175,
           "signal": 1,
-          "unanswered": 30,
-          "unclear": 85
+          "unanswered": 27,
+          "unclear": 88
         },
         "signal": {
           "against": 2,
@@ -36,20 +36,20 @@
         "unanswered": {
           "against": 21,
           "signal": 0,
-          "unanswered": 1096,
-          "unclear": 102
+          "unanswered": 1093,
+          "unclear": 105
         },
         "unclear": {
           "against": 32,
           "signal": 0,
-          "unanswered": 141,
-          "unclear": 183
+          "unanswered": 134,
+          "unclear": 190
         }
       },
       "falseReassurance": {
-        "count": 30,
+        "count": 27,
         "of": 291,
-        "rate": 0.10309278350515463
+        "rate": 0.09278350515463918
       },
       "falseAlarm": {
         "count": 21,
@@ -99,9 +99,9 @@
           "Insufficient_Enrollment"
         ],
         "support": 542,
-        "precision": 0.7331460674157303,
-        "recall": 0.9630996309963099,
-        "f1": 0.832535885167464
+        "precision": 0.7746268656716417,
+        "recall": 0.9575645756457565,
+        "f1": 0.8564356435643564
       },
       {
         "id": "business_funding",
@@ -149,5 +149,35 @@
         "f1": 0.9944134078212291
       }
     ]
-  }
+  },
+  "history": [
+    {
+      "classifierVersion": "stop-reasons/1.0.0",
+      "accuracy": 0.708984375,
+      "falseReassurance": {
+        "count": 24,
+        "of": 291,
+        "rate": 0.08247422680412371
+      },
+      "falseAlarm": {
+        "count": 29,
+        "of": 1219,
+        "rate": 0.02378999179655455
+      }
+    },
+    {
+      "classifierVersion": "stop-reasons/2.0.0",
+      "accuracy": 0.830078125,
+      "falseReassurance": {
+        "count": 30,
+        "of": 291,
+        "rate": 0.10309278350515463
+      },
+      "falseAlarm": {
+        "count": 21,
+        "of": 1219,
+        "rate": 0.017227235438884332
+      }
+    }
+  ]
 }

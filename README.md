@@ -51,13 +51,13 @@ The classifier is pure TypeScript in [`src/lib/classify`](src/lib/classify). It 
 
 ### How accurate is it?
 
-The stop-reason rules are measured against the [Open Targets clinical trial stop reasons dataset](https://huggingface.co/datasets/opentargets/clinical_trial_reason_to_stop): 3,747 registry texts labelled by experts (Apache-2.0). The texts are split in half by a fixed hash. Rules are tuned on one half only; results are reported on the other half. On those held-out texts, classifier `stop-reasons/2.0.0`:
+The stop-reason rules are measured against the [Open Targets clinical trial stop reasons dataset](https://huggingface.co/datasets/opentargets/clinical_trial_reason_to_stop): 3,747 registry texts labelled by experts (Apache-2.0). The texts are split in half by a fixed hash. Rules are tuned on one half only; results are reported on the other half. On those held-out texts, classifier `stop-reasons/2.1.0`:
 
 - puts **83%** of stops in the right outcome family (evidence against, signal or never answered);
-- calls **10%** of failed trials "never answered" (the costly error);
+- calls **9%** of failed trials "never answered" (the costly error);
 - calls **1.7%** of non-scientific stops "evidence against".
 
-The full tables, and what the errors look like, are on the Methodology page. Reproduce with `npm run eval`.
+The full tables, what the errors look like, and every version scored on the held-out half are on the Methodology page. Reproduce with `npm run eval`.
 
 Drug identities and approvals from ChEMBL are cached for a day. Searches stop waiting for ChEMBL after a few seconds and say so, so a ChEMBL outage costs approval labels, never the answer.
 
@@ -127,7 +127,7 @@ The most valuable contributions are corrections to classifications. If a trial i
 
 1. Add its "why stopped" text and the label you expect to the gold set in [`src/lib/classify/stopReasons.test.ts`](src/lib/classify/stopReasons.test.ts).
 2. Adjust the rules until `npm test` passes.
-3. Bump `CLASSIFIER_VERSION` if the change alters any existing output, then run `EVAL_WRITE=1 npm run eval` and commit the updated results. A test fails if you forget.
+3. Bump `CLASSIFIER_VERSION` if the change alters any existing output, then run `EVAL_WRITE=1 npm run eval` and commit the updated results. A test fails if you forget. The previous version's held-out scores move to the results' `history`, which the Methodology page lists.
 4. Never tune rules by reading examples from the evaluation's held-out half. Its numbers are only honest while nobody fits to it.
 
 ## Roadmap

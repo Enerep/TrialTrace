@@ -72,6 +72,13 @@ const GOLD: [string, StopReason | null, StopReason[], StopReason[]][] = [
   ["Protocol Withdrawn", null, [], []],
   ["Terminated in lieu of similar,competing large, multi-site study.", "business", [], ["external"]],
   ["Data safety monitoring board recommendation", "other", [], ["safety"]],
+  // "Enrollment" as the thing that was stopped is not a recruitment problem: these stops are unclear, not "never answered".
+  ["Enrollment suspended based upon interim analysis; subjects allowed to stay on study until disease progression.", "other", [], ["enrollment"]],
+  ["Accrual and treatment with CG1940/CG8711 stopped due to IDMC recommendation.", "other", [], ["enrollment"]],
+  ["Enrollment was temporarily halted pending DSMB review", "other", [], ["enrollment"]],
+  ["Enrollment was stopped due to slow recruitment", "enrollment", [], []],
+  ["Slow accrual stopped the trial", "enrollment", [], []],
+  ["Closed to accrual", "enrollment", [], []],
 ];
 
 describe("classifyStopReason — gold set", () => {

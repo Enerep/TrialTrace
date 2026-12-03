@@ -10,7 +10,7 @@ import type { ReasonMatch, StopReason, StopReasonResult } from "../types";
  *  - Negation-aware for the scientifically loaded categories ("not related to safety").
  *  - Deterministic and versioned: same input → same output, forever.
  */
-export const CLASSIFIER_VERSION = "stop-reasons/2.0.0";
+export const CLASSIFIER_VERSION = "stop-reasons/2.1.0";
 
 interface Rule {
   reason: StopReason;
@@ -336,6 +336,25 @@ export function isDsmbStop(text: string): boolean {
   return /\b(DSMB|DMC|IDMC|DSMC|data (and )?safety monitoring (board|committee)|data monitoring committee)\b/i.test(text);
 }
 
+// Words that can sit between "enrollment" and the verb that stopped it: "Accrual and treatment with CG1940/CG8711 stopped".
+const STOPPED_GAP = "((and|of|to|with|in|into|for|the|new|all|further|additional|study|trial|patients?|subjects?|participants?|treatment|dosing|[\\w/-]*\\d[\\w/-]*),?\\s+){0,5}";
+const STOP_VERB = "(suspend\\w*|stop\\w*|halt\\w*|clos(ed|ing|ure)|paus\\w*|terminat\\w*|discontinu\\w*|ceas\\w*|put on hold|on hold)";
+const STOPPED_AFTER = new RegExp(`^\\s+${STOPPED_GAP}(was |were |has been |have been |had been |is |are )?(temporarily |permanently |prematurely |early )?${STOP_VERB}\\b`, "i");
+// "Slow accrual stopped the trial": here the word is the cause.
+const CAUSE_BEFORE = /\b(low|slow|poor|insufficient|inadequate|limited|lack of|lagging|sluggish|reduced|decreased|difficult\w*|failure to|failed|no|not enough)\s+(\w+\s+)?$/i;
+
+/**
+ * "Enrollment suspended", "Accrual … stopped": the word names what was stopped, not why.
+ * Counting it as a recruitment problem would call a trial halted after an interim look at the
+ * data "never answered", the costliest mistake this classifier can make. The fixed phrase
+ * "closed to accrual" is left alone: registry curators read it as a recruitment stop.
+ */
+function namesWhatStopped(text: string, m: ReasonMatch): boolean {
+  if (!/^(recrui?t|a?ccru|acrual|enrol)/i.test(m.text)) return false;
+  if (CAUSE_BEFORE.test(text.slice(Math.max(0, m.start - 30), m.start))) return false;
+  return STOPPED_AFTER.test(text.slice(m.end, m.end + 80));
+}
+
 export function classifyStopReason(raw: string | null | undefined): StopReasonResult | null {
   if (!raw || !raw.trim()) return null;
   const text = raw.trim();
@@ -354,7 +373,9 @@ export function classifyStopReason(raw: string | null | undefined): StopReasonRe
         if (rule.reason === "safety" && /data (and )?safety monitoring/i.test(text.slice(Math.max(0, start - 10), start + 30))) continue;
         if (rule.negatable && isNegated(text, start)) continue;
         if ((rule.reason === "safety" || rule.reason === "efficacy") && isNeutralMention(text, start, start + m[0].length)) continue;
-        matches.push({ reason: rule.reason, start, end: start + m[0].length, text: m[0] });
+        const match: ReasonMatch = { reason: rule.reason, start, end: start + m[0].length, text: m[0] };
+        if (rule.reason === "enrollment" && namesWhatStopped(text, match)) continue;
+        matches.push(match);
       }
     }
   }
