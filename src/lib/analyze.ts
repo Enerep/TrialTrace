@@ -155,13 +155,15 @@ export function headline(d: Dossier, opts: ViewOptions = DEFAULT_VIEW): Headline
       `${plural(c.not_tested, "trial")} ended before answering the question (withdrawn, or stopped for recruitment, funding, business or logistics reasons). These hypotheses may still be open.`,
     );
   }
-  if (c.stopped_unclear) sentences.push(`${plural(c.stopped_unclear, "trial")} stopped without a stated or classifiable reason.`);
   const sig = c.significant + c.early_benefit;
   if (sig) sentences.push(`${plural(sig, "trial")} reported a statistically significant primary difference or stopped for benefit. Direction and clinical relevance need reading.`);
   const unknown = listJoin(
-    [c.published && `${c.published} with outcomes only in papers or descriptive results`, c.silent && `${c.silent} completed but silent`, c.lapsed && `${c.lapsed} lapsed`].filter(
-      Boolean,
-    ) as string[],
+    [
+      c.stopped_unclear && `${c.stopped_unclear} stopped without a stated or classifiable reason`,
+      c.published && `${c.published} with outcomes only in papers or descriptive results`,
+      c.silent && `${c.silent} completed but silent`,
+      c.lapsed && `${c.lapsed} lapsed`,
+    ].filter(Boolean) as string[],
   );
   if (unknown) sentences.push(`Unclear from the registry: ${unknown}.`);
   if (c.ongoing) sentences.push(`${plural(c.ongoing, "trial is", "trials are")} still ongoing.`);

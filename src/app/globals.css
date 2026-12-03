@@ -4,7 +4,7 @@
  * TrialTrace design tokens.
  * Paper & ink neutrals, one accent, and a verdict palette where hue encodes meaning:
  * warm = evidence against, violet = never answered, teal = signal, blue = read the paper,
- * grey = unknown, sky = ongoing.
+ * grey = unknown (including stops without a classifiable reason), sky = ongoing.
  */
 :root {
   --paper: #f7f6f2;
@@ -24,7 +24,7 @@
   --v-null: #e3a63a;
   --v-superseded: #b08a5b;
   --v-not-tested: #7a5af8;
-  --v-unclear: #b3a4f5;
+  --v-unclear: #a8a29e;
   --v-significant: #0f9f86;
   --v-benefit: #0b7d6a;
   --v-published: #4268f6;
@@ -52,7 +52,7 @@
     --v-null: #f0bb55;
     --v-superseded: #c9a275;
     --v-not-tested: #9b82ff;
-    --v-unclear: #6f62a8;
+    --v-unclear: #78716c;
     --v-significant: #2cc7a7;
     --v-benefit: #1fa58b;
     --v-published: #6d8cff;

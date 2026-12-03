@@ -52,7 +52,7 @@ export function toMarkdown(d: Dossier, roles: DrugRole[]): string {
     out.push(`| ${d.mode === "condition" ? "Drug" : "Condition"} | Approval | Trials | Evidence against | Never answered | Years |`, "|---|---|---:|---:|---:|---|");
     for (const g of groups) {
       const neg = g.counts.safety_stop + g.counts.efficacy_stop + g.counts.null_result + g.counts.superseded;
-      const open = g.counts.not_tested + g.counts.stopped_unclear;
+      const open = g.counts.not_tested;
       const appr = g.approval === "exact" ? "approved" : g.approval === "narrower" ? "subtype of approved" : g.approval === "none" ? (d.mode === "condition" && !g.approvedAnywhere ? "unapproved drug" : "off-label") : "unknown";
       out.push(`| ${mdEscape(g.label)} | ${appr} | ${g.trials.length} | ${neg} | ${open} | ${g.firstYear ?? ""}–${g.lastYear ?? ""} |`);
     }

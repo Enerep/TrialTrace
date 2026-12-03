@@ -91,7 +91,7 @@ export function Hero({
               value={fam.untested}
               hint="Stopped for non-scientific reasons. The hypothesis may still be open."
               color="var(--v-not-tested)"
-              onClick={() => onVerdict(["not_tested", "stopped_unclear"])}
+              onClick={() => onVerdict("not_tested")}
             />
             <Stat label="Furthest stage" value={phaseName(maxPhase)} hint="Highest phase of any counted trial" />
             <Stat label="Participants" value={people ? fmt(people) : "–"} hint="Sum of ACTUAL enrollment (estimates excluded)" />

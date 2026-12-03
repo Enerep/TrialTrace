@@ -49,6 +49,18 @@ Each trial gets one of 12 outcomes. These are grouped into six families: evidenc
 
 The classifier is pure TypeScript in [`src/lib/classify`](src/lib/classify). It is unit-tested against a gold set of real "why stopped" texts from the registry.
 
+### How accurate is it?
+
+The stop-reason rules are measured against the [Open Targets clinical trial stop reasons dataset](https://huggingface.co/datasets/opentargets/clinical_trial_reason_to_stop): 3,747 registry texts labelled by experts (Apache-2.0). The texts are split in half by a fixed hash. Rules are tuned on one half only; results are reported on the other half. On those held-out texts, classifier `stop-reasons/2.0.0`:
+
+- puts **83%** of stops in the right outcome family (evidence against, signal or never answered);
+- calls **10%** of failed trials "never answered" (the costly error);
+- calls **1.7%** of non-scientific stops "evidence against".
+
+The full tables, and what the errors look like, are on the Methodology page. Reproduce with `npm run eval`.
+
+Drug identities and approvals from ChEMBL are cached for a day. Searches stop waiting for ChEMBL after a few seconds and say so, so a ChEMBL outage costs approval labels, never the answer.
+
 ## Data sources and licences
 
 | Source | Used for | Licence |
@@ -56,6 +68,7 @@ The classifier is pure TypeScript in [`src/lib/classify`](src/lib/classify). It 
 | [ClinicalTrials.gov API v2](https://clinicaltrials.gov/data-api/api) (U.S. NLM) | Trials, arms, stop reasons, posted results, linked PubMed IDs | Public domain |
 | [ChEMBL](https://www.ebi.ac.uk/chembl/) (EMBL-EBI) | Drug identity, salts, approved indications, mechanisms | CC BY-SA 3.0 (queried live, with attribution; no derived database is redistributed) |
 | [MeSH](https://www.nlm.nih.gov/mesh/) (U.S. NLM) | Condition codes, hierarchy, therapeutic areas | NLM terms |
+| [Open Targets stop reasons](https://huggingface.co/datasets/opentargets/clinical_trial_reason_to_stop) | Measuring the classifier only (downloaded by `npm run eval`, not redistributed) | Apache-2.0 |
 
 All of these sources are public and need no API key.
 
@@ -81,12 +94,14 @@ No environment variables are required. The optional ones are documented in [`.en
 | `npm run dev` | Development server |
 | `npm run build` / `npm start` | Production build and server |
 | `npm test` | Unit tests (classifier, verdict rules, role detection, p-value parsing) |
+| `npm run eval` | Scores the classifier against the Open Targets dataset (downloads a pinned 1.9 MB file once). `EVAL_WRITE=1` updates the published results |
 | `npm run typecheck` | TypeScript check |
 | `npm run lint` | ESLint |
 
 ## Project layout
 
 ```
+eval/                   Classifier evaluation against expert-labelled data
 src/
   app/                  Next.js App Router pages and API routes
     api/dossier/        Streams a dossier as NDJSON
@@ -96,7 +111,7 @@ src/
   components/           UI (search sentence, outcome bar, results views)
   lib/
     classify/           Stop reasons, outcomes, drug role, therapeutic area (+ tests)
-    sources/            ClinicalTrials.gov and ChEMBL clients
+    sources/            ClinicalTrials.gov and ChEMBL clients, shared cache
     dossier.ts          Orchestration: search → classify → assemble
     analyze.ts          Pure client-side grouping and headline
     export.ts           Markdown / CSV / RIS exports
@@ -112,11 +127,12 @@ The most valuable contributions are corrections to classifications. If a trial i
 
 1. Add its "why stopped" text and the label you expect to the gold set in [`src/lib/classify/stopReasons.test.ts`](src/lib/classify/stopReasons.test.ts).
 2. Adjust the rules until `npm test` passes.
-3. Bump `CLASSIFIER_VERSION` if the change alters any existing output.
+3. Bump `CLASSIFIER_VERSION` if the change alters any existing output, then run `EVAL_WRITE=1 npm run eval` and commit the updated results. A test fails if you forget.
+4. Never tune rules by reading examples from the evaluation's held-out half. Its numbers are only honest while nobody fits to it.
 
 ## Roadmap
 
-- Evaluate the stop-reason classifier against the Open Targets stop-reason dataset and publish accuracy.
+- A fresh, hand-labelled set of recent stop reasons, to tune against without touching the held-out half, aimed at cutting false "never answered" labels.
 - More registries: EU CTR/CTIS and WHO ICTRP.
 - PubMed search for trials whose papers don't cite the NCT number.
 - Search by target or mechanism ("everything tried that hits this target").

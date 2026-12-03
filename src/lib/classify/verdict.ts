@@ -87,7 +87,8 @@ export const VERDICT_META: Record<Verdict, { label: string; short: string; famil
   null_result: { label: "Null primary result", short: "Null result", family: "negative", description: "Completed; every posted primary analysis had p ≥ 0.05." },
   superseded: { label: "Superseded", short: "Superseded", family: "negative", description: "Stopped because outside evidence or practice changed." },
   not_tested: { label: "Never answered", short: "Unanswered", family: "untested", description: "Stopped for recruitment, funding, business or logistics reasons. The question is still open." },
-  stopped_unclear: { label: "Stopped, reason unclear", short: "Unclear stop", family: "untested", description: "Stopped without a classifiable reason." },
+  // Not "never answered": in the Open Targets evaluation, stops without a classifiable reason were often failures (see /methodology).
+  stopped_unclear: { label: "Stopped, reason unclear", short: "Unclear stop", family: "unknown", description: "Stopped without a stated or classifiable reason. Read the record." },
   significant: { label: "Significant difference", short: "p < 0.05", family: "signal", description: "Completed; a posted primary analysis had p < 0.05. Direction not interpreted." },
   early_benefit: { label: "Stopped for benefit", short: "Benefit", family: "signal", description: "Stopped early because of apparent benefit." },
   published: { label: "Outcome reported", short: "Read paper", family: "elsewhere", description: "Outcome exists in a publication or descriptive results. Read it." },
@@ -101,7 +102,7 @@ export const FAMILY_META: Record<VerdictFamily, { label: string; description: st
   untested: { label: "Never answered", description: "Abandoned before the question was answered" },
   signal: { label: "Signal", description: "Statistically significant or stopped for benefit" },
   elsewhere: { label: "Read the paper", description: "Outcome published but not machine-readable" },
-  unknown: { label: "Unknown", description: "Silent or lapsed records" },
+  unknown: { label: "Unknown", description: "Stopped without a classifiable reason, silent or lapsed records" },
   ongoing: { label: "Ongoing", description: "Still running" },
 };
 
@@ -111,10 +112,10 @@ export const VERDICT_ORDER: Verdict[] = [
   "null_result",
   "superseded",
   "not_tested",
-  "stopped_unclear",
   "significant",
   "early_benefit",
   "published",
+  "stopped_unclear",
   "silent",
   "lapsed",
   "ongoing",
