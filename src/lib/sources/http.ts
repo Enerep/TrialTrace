@@ -31,6 +31,18 @@ export async function getJson<T>(source: string, url: string, timeoutMs = 20_000
   }
 }
 
+/**
+ * Stop waiting for a slow upstream after `ms`. The underlying request keeps running, so if it
+ * finishes later it still fills the cache for the next search; this request just moves on.
+ */
+export function withDeadline<T>(promise: Promise<T>, ms: number, source: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new UpstreamError(source, `no response within ${ms / 1000}s`)), ms);
+  });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
 // --- in-memory TTL cache (per server instance; good enough for a public read-only API) ---
 const TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_ENTRIES = 300;

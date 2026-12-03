@@ -83,12 +83,13 @@ export interface BatchDrugInfo {
 export async function resolveDrugsBatch(names: string[]): Promise<Map<string, BatchDrugInfo>> {
   const out = new Map<string, BatchDrugInfo>();
   const upper = [...new Set(names.map((n) => n.trim().toUpperCase()))].filter((n) => n && !n.includes(","));
-  for (let i = 0; i < upper.length; i += 60) {
-    const chunk = upper.slice(i, i + 60);
-    const res = await getJson<any>(
-      "ChEMBL",
-      `${BASE}/molecule.json?${qs({ pref_name__in: chunk.join(","), limit: 200, only: "molecule_chembl_id,pref_name,max_phase,molecule_hierarchy" })}`,
-    );
+  // Chunks run in parallel: a handful of concurrent requests, not one long chain.
+  const pages = await Promise.all(
+    chunks(upper, 60).map((chunk) =>
+      getJson<any>("ChEMBL", `${BASE}/molecule.json?${qs({ pref_name__in: chunk.join(","), limit: 200, only: "molecule_chembl_id,pref_name,max_phase,molecule_hierarchy" })}`),
+    ),
+  );
+  for (const res of pages) {
     for (const m of res.molecules ?? []) {
       const parent = m.molecule_hierarchy?.parent_chembl_id ?? m.molecule_chembl_id;
       out.set(m.pref_name.toUpperCase(), { chemblId: parent, name: titleCase(m.pref_name), maxPhase: m.max_phase != null ? Number(m.max_phase) : null, approved: [] });
@@ -97,20 +98,30 @@ export async function resolveDrugsBatch(names: string[]): Promise<Map<string, Ba
 
   const parents = [...new Set([...out.values()].map((v) => v.chemblId))];
   const approvedByParent = new Map<string, MeshTerm[]>();
-  for (let i = 0; i < parents.length; i += 40) {
-    const chunk = parents.slice(i, i + 40);
-    let url: string | null = `${BASE}/drug_indication.json?${qs({ parent_molecule_chembl_id__in: chunk.join(","), max_phase_for_ind: 4, limit: 1000, only: "parent_molecule_chembl_id,mesh_id,mesh_heading" })}`;
-    while (url) {
-      const res: any = await getJson<any>("ChEMBL", url);
-      for (const ind of res.drug_indications ?? []) {
-        const list = approvedByParent.get(ind.parent_molecule_chembl_id) ?? [];
-        list.push({ id: ind.mesh_id, term: ind.mesh_heading });
-        approvedByParent.set(ind.parent_molecule_chembl_id, list);
+  const indications = await Promise.all(
+    chunks(parents, 40).map(async (chunk) => {
+      const rows: any[] = [];
+      let url: string | null = `${BASE}/drug_indication.json?${qs({ parent_molecule_chembl_id__in: chunk.join(","), max_phase_for_ind: 4, limit: 1000, only: "parent_molecule_chembl_id,mesh_id,mesh_heading" })}`;
+      while (url) {
+        const res: any = await getJson<any>("ChEMBL", url);
+        rows.push(...(res.drug_indications ?? []));
+        url = res.page_meta?.next ? `https://www.ebi.ac.uk${res.page_meta.next}` : null;
       }
-      url = res.page_meta?.next ? `https://www.ebi.ac.uk${res.page_meta.next}` : null;
-    }
+      return rows;
+    }),
+  );
+  for (const ind of indications.flat()) {
+    const list = approvedByParent.get(ind.parent_molecule_chembl_id) ?? [];
+    list.push({ id: ind.mesh_id, term: ind.mesh_heading });
+    approvedByParent.set(ind.parent_molecule_chembl_id, list);
   }
   for (const v of out.values()) v.approved = dedupeMesh(approvedByParent.get(v.chemblId) ?? []);
+  return out;
+}
+
+function chunks<T>(xs: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < xs.length; i += size) out.push(xs.slice(i, i + size));
   return out;
 }
 

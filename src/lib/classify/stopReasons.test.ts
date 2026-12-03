@@ -52,7 +52,7 @@ const GOLD: [string, StopReason | null, StopReason[], StopReason[]][] = [
     [],
     [],
   ],
-  ["Drug intervention no longer relevant for the proposed population", "external", [], []],
+  ["Drug intervention no longer relevant for the proposed population", "business", [], ["external"]],
   ["Due to technical issues relating to the Electronic diary data.", "logistics", [], []],
   [
     "Results of interim analysis indicate no statistically significant difference in the primary objective between the two arms at baseline and 12 months of follow-up.",
@@ -70,8 +70,15 @@ const GOLD: [string, StopReason | null, StopReason[], StopReason[]][] = [
   ["Difficult to obtain informed consent", "enrollment", [], []],
   ["Insufficient staff to conduct the trial", "logistics", [], []],
   ["Protocol Withdrawn", null, [], []],
-  ["Terminated in lieu of similar,competing large, multi-site study.", "external", [], []],
+  ["Terminated in lieu of similar,competing large, multi-site study.", "business", [], ["external"]],
   ["Data safety monitoring board recommendation", "other", [], ["safety"]],
+  // "Enrollment" as the thing that was stopped is not a recruitment problem: these stops are unclear, not "never answered".
+  ["Enrollment suspended based upon interim analysis; subjects allowed to stay on study until disease progression.", "other", [], ["enrollment"]],
+  ["Accrual and treatment with CG1940/CG8711 stopped due to IDMC recommendation.", "other", [], ["enrollment"]],
+  ["Enrollment was temporarily halted pending DSMB review", "other", [], ["enrollment"]],
+  ["Enrollment was stopped due to slow recruitment", "enrollment", [], []],
+  ["Slow accrual stopped the trial", "enrollment", [], []],
+  ["Closed to accrual", "enrollment", [], []],
 ];
 
 describe("classifyStopReason — gold set", () => {
@@ -96,5 +103,13 @@ describe("classifyStopReason — gold set", () => {
     const text = "Terminated due to slow accrual and lack of funding";
     const r = classifyStopReason(text)!;
     for (const m of r.matches) expect(text.slice(m.start, m.end)).toBe(m.text);
+  });
+});
+
+describe("published evaluation", () => {
+  it("was produced by the current classifier version (re-run `EVAL_WRITE=1 npm run eval` after changing the rules)", async () => {
+    const results = (await import("./stopReasons.eval.json")).default;
+    const { CLASSIFIER_VERSION } = await import("./stopReasons");
+    expect(results.classifierVersion).toBe(CLASSIFIER_VERSION);
   });
 });

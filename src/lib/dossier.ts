@@ -5,10 +5,17 @@ import { assignVerdict } from "./classify/verdict";
 import { assignRole, buildDrugMatcher } from "./classify/role";
 import { therapeuticArea } from "./classify/areas";
 import { getRegistryVersion, searchTrials, ctgovWebUrl } from "./sources/ctgov";
-import { resolveDrug, resolveDrugsBatch, titleCase, type BatchDrugInfo } from "./sources/chembl";
-import { UpstreamError } from "./sources/http";
+import { titleCase, type BatchDrugInfo } from "./sources/chembl";
+import { resolveDrugCached, resolveDrugsBatchCached } from "./sources/cached";
+import { UpstreamError, withDeadline } from "./sources/http";
 
 export const LIMITS = { pair: 1000, drug: 3000, condition: 3000 } as const;
+
+/**
+ * How long a search waits for ChEMBL before answering without approval data. ChEMBL normally
+ * answers in 1–3 s; when it is struggling we would rather show the trials than a spinner.
+ */
+const CHEMBL_DEADLINE_MS = { drug: 8_000, batch: 12_000 } as const;
 
 type Progress = (step: string, detail?: string) => void;
 
@@ -27,7 +34,11 @@ export async function buildDossier(input: { drug?: string | null; condition?: st
   let chemblFailed = false;
   if (drugQ) progress("identity", `Resolving “${drugQ}” in ChEMBL`);
   const drugPromise = drugQ
-    ? resolveDrug(drugQ).catch((e: unknown) => {
+    ? withDeadline(
+        resolveDrugCached(drugQ.toLowerCase()).then((d) => d && { ...d, query: drugQ }),
+        CHEMBL_DEADLINE_MS.drug,
+        "ChEMBL",
+      ).catch((e: unknown) => {
         chemblFailed = true;
         warnings.push(`ChEMBL lookup failed (${(e as Error).message}). Approved-indication checks are unavailable, so on/off-label status is unknown.`);
         return null;
@@ -102,7 +113,7 @@ export async function buildDossier(input: { drug?: string | null; condition?: st
     progress("approvals", `Checking approval status of ${top.length} drugs in ChEMBL`);
     let info = new Map<string, BatchDrugInfo>();
     try {
-      info = await resolveDrugsBatch(top);
+      info = new Map(await withDeadline(resolveDrugsBatchCached(top), CHEMBL_DEADLINE_MS.batch, "ChEMBL"));
     } catch (e) {
       warnings.push(`ChEMBL batch lookup failed (${(e as Error).message}). Approval status is unknown for these drugs.`);
     }

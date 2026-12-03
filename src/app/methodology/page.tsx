@@ -4,6 +4,7 @@ import { VerdictChip } from "@/components/VerdictBar";
 import { CLASSIFIER_VERSION, REASON_LABEL, REASON_PRECEDENCE, NON_SCIENTIFIC } from "@/lib/classify/stopReasons";
 import { VERDICT_META, VERDICT_ORDER } from "@/lib/classify/verdict";
 import { LIMITS } from "@/lib/dossier";
+import evaluation from "@/lib/classify/stopReasons.eval.json";
 
 export const metadata: Metadata = {
   title: "Methodology",
@@ -19,7 +20,7 @@ const RULES: [string, string][] = [
   ["Terminated or withdrawn, reason cites new outside evidence or changed practice", "Superseded"],
   ["Terminated or withdrawn for recruitment, funding, business, regulatory, logistics or COVID-19", "Never answered"],
   ["Withdrawn with no usable reason", "Never answered"],
-  ["Terminated with no usable reason", "Stopped, reason unclear"],
+  ["Terminated with no usable reason", "Stopped, reason unclear (counted as unknown, not as never answered)"],
   ["Completed, every posted superiority primary analysis p ≥ 0.05", "Null primary result"],
   ["Completed, any posted primary analysis p < 0.05", "Significant difference (direction not interpreted)"],
   ["Completed, only descriptive or non-inferiority results, or a linked publication", "Outcome reported (read it)"],
@@ -113,7 +114,8 @@ export default function Methodology() {
           </div>
           <p>
             When several reasons are present, the most scientifically informative one (in the order above) drives the outcome. The rules are unit-tested against a gold set of real
-            registry texts; see <code>src/lib/classify/stopReasons.test.ts</code>.
+            registry texts (<code>src/lib/classify/stopReasons.test.ts</code>) and measured against {fmtInt(evaluation.split.dev + evaluation.split.test)} texts
+            labelled by experts; see section 6.
           </p>
         </Section>
 
@@ -150,7 +152,9 @@ export default function Methodology() {
           </p>
         </Section>
 
-        <Section n="6" title="What this cannot see">
+        <Accuracy />
+
+        <Section n="7" title="What this cannot see">
           <ul>
             <li>Trials registered only outside ClinicalTrials.gov (EU CTR/CTIS, ChiCTR, CTRI, ISRCTN, …). Links to search them are in every dossier.</li>
             <li>Unregistered studies, case reports and series, preprints and conference abstracts.</li>
@@ -164,7 +168,7 @@ export default function Methodology() {
           </p>
         </Section>
 
-        <Section n="7" title="Sources and licences">
+        <Section n="8" title="Sources and licences">
           <ul>
             <li>
               <A href="https://clinicaltrials.gov/about-site/terms-conditions">ClinicalTrials.gov</A>, U.S. National Library of Medicine. Public domain. Linked publications are the registry&rsquo;s
@@ -176,6 +180,9 @@ export default function Methodology() {
             <li>
               <A href="https://www.nlm.nih.gov/mesh/">MeSH</A>, U.S. National Library of Medicine. Used for condition codes, hierarchy and therapeutic areas.
             </li>
+            <li>
+              <A href={evaluation.dataset.url}>Open Targets clinical trial stop reasons</A>, {evaluation.dataset.licence}. Used only to measure the classifier; not redistributed.
+            </li>
           </ul>
           <p>
             TrialTrace is open source under the MIT licence. It is a research tool, not medical advice, and must not be used for clinical decisions.
@@ -184,6 +191,147 @@ export default function Methodology() {
       </main>
       <SiteFooter />
     </>
+  );
+}
+
+const FAMILY_NAME = { against: "Evidence against", signal: "Signal", unanswered: "Never answered", unclear: "No clear reason" } as const;
+const FAMILIES = ["against", "signal", "unanswered", "unclear"] as const;
+
+const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
+const fmtInt = (n: number) => n.toLocaleString("en-US");
+
+/** Section 6: generated from src/lib/classify/stopReasons.eval.json, written by `EVAL_WRITE=1 npm run eval`. */
+function Accuracy() {
+  const { families: f, categories } = evaluation.test;
+  const runs = [...evaluation.history, { classifierVersion: evaluation.classifierVersion, accuracy: f.accuracy, falseReassurance: f.falseReassurance, falseAlarm: f.falseAlarm }];
+  const stats = [
+    { value: pct(f.accuracy), label: "put in the right outcome family", sub: `${fmtInt(f.decidable)} held-out texts with a clear expert label` },
+    { value: pct(f.falseReassurance.rate), label: "of failed trials called “never answered”", sub: `${f.falseReassurance.count} of ${f.falseReassurance.of}. The costly error: it reopens a failed idea.` },
+    { value: pct(f.falseAlarm.rate), label: "of non-scientific stops called “evidence against”", sub: `${f.falseAlarm.count} of ${fmtInt(f.falseAlarm.of)}. It closes an idea that is still open.` },
+  ];
+  return (
+    <Section n="6" title="How accurate is it?">
+      <p>
+        We measured the stop-reason rules against the{" "}
+        <A href={evaluation.dataset.url}>Open Targets clinical trial stop reasons dataset</A>: {fmtInt(evaluation.split.dev + evaluation.split.test)} registry “why stopped” texts,
+        each labelled by experts ({evaluation.dataset.citation}). The texts were split in half by a fixed hash. The rules were tuned by reading mistakes in one half only. The numbers
+        below come from the other {fmtInt(evaluation.split.test)} texts, which were never inspected one by one.
+      </p>
+      <div className="not-prose my-6 grid gap-3 sm:grid-cols-3">
+        {stats.map((x) => (
+          <div key={x.label} className="rounded-2xl border border-line bg-card p-4">
+            <div className="tabular font-serif text-4xl leading-none text-ink">{x.value}</div>
+            <div className="mt-2 text-sm font-medium text-ink">{x.label}</div>
+            <div className="mt-1 text-xs leading-relaxed text-muted">{x.sub}</div>
+          </div>
+        ))}
+      </div>
+      <p>
+        The two taxonomies differ, so results are compared on the decision a reader sees. The experts&rsquo; safety and lack-of-efficacy labels count as <b>evidence against</b>;
+        success and endpoint-met as <b>signal</b>; recruitment, business, logistics, staff, regulatory and COVID-19 as <b>never answered</b>. Texts the experts labelled only as study
+        design, another study, or no context have no clear family and are left out of the accuracy figure, but they are shown below.
+      </p>
+      <div className="not-prose my-5 overflow-x-auto rounded-2xl border border-line">
+        <table className="w-full min-w-[520px] text-left text-sm">
+          <caption className="sr-only">Experts&rsquo; outcome family (rows) against TrialTrace&rsquo;s (columns), held-out texts</caption>
+          <thead className="bg-paper-2 text-xs text-muted">
+            <tr>
+              <th className="px-4 py-2.5 font-medium">Experts said ↓ · TrialTrace said →</th>
+              {FAMILIES.map((p) => (
+                <th key={p} className="px-3 py-2.5 text-right font-medium">
+                  {FAMILY_NAME[p]}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line bg-card">
+            {FAMILIES.map((g) => (
+              <tr key={g}>
+                <th scope="row" className="px-4 py-2.5 text-left font-normal text-ink-2">
+                  {FAMILY_NAME[g]}
+                </th>
+                {FAMILIES.map((p) => (
+                  <td key={p} className={`tabular px-3 py-2.5 text-right ${g === p ? "font-semibold text-ink" : "text-ink-2"}`}>
+                    {fmtInt(f.confusion[g][p])}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="not-prose my-5 overflow-x-auto rounded-2xl border border-line">
+        <table className="w-full min-w-[520px] text-left text-sm">
+          <caption className="sr-only">Precision and recall by stop reason, held-out texts</caption>
+          <thead className="bg-paper-2 text-xs text-muted">
+            <tr>
+              <th className="px-4 py-2.5 font-medium">Stop reason</th>
+              <th className="px-3 py-2.5 text-right font-medium">Expert-labelled</th>
+              <th className="px-3 py-2.5 text-right font-medium" title="When TrialTrace gives this reason, how often the experts agree">
+                Precision
+              </th>
+              <th className="px-3 py-2.5 text-right font-medium" title="Of the texts the experts gave this reason, how many TrialTrace finds">
+                Recall
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line bg-card">
+            {categories.map((c) => (
+              <tr key={c.id}>
+                <td className="px-4 py-2.5 text-ink-2">{c.label}</td>
+                <td className="tabular px-3 py-2.5 text-right text-ink-2">{fmtInt(c.support)}</td>
+                <td className="tabular px-3 py-2.5 text-right">{pct(c.precision)}</td>
+                <td className="tabular px-3 py-2.5 text-right">{pct(c.recall)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p>
+        <b>What this means.</b> Non-scientific stops are recognised well. Failures are harder: many are described in words the rules miss, and many say only “stopped after an interim
+        analysis” or “on the data monitoring committee&rsquo;s recommendation”. The experts counted those as negative. TrialTrace does not infer a reason that isn&rsquo;t written down,
+        so it shows them as <em>Stopped, reason unclear</em>, grouped with the unknowns rather than with “never answered”. Early benefit is rarely stated in words; posted p-values are a
+        better guide. {pct(f.falseReassurance.rate)} of failed trials are still labelled “never answered”. In the tuning half these were texts that phrase the scientific
+        reason in words the rules miss, while an operational word (“enrollment”, “feasibility”) is caught. That is why every label shows the original text with the matched
+        words highlighted.
+      </p>
+      <div className="not-prose my-5 overflow-x-auto rounded-2xl border border-line">
+        <table className="w-full min-w-[520px] text-left text-sm">
+          <caption className="sr-only">Every classifier version scored on the held-out texts</caption>
+          <thead className="bg-paper-2 text-xs text-muted">
+            <tr>
+              <th className="px-4 py-2.5 font-medium">Version</th>
+              <th className="px-3 py-2.5 text-right font-medium">Right family</th>
+              <th className="px-3 py-2.5 text-right font-medium">Failed → “never answered”</th>
+              <th className="px-3 py-2.5 text-right font-medium">Non-scientific → “evidence against”</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line bg-card">
+            {runs.map((r) => (
+              <tr key={r.classifierVersion} className={r.classifierVersion === evaluation.classifierVersion ? "font-semibold text-ink" : "text-ink-2"}>
+                <td className="px-4 py-2.5">
+                  <code>{r.classifierVersion.replace("stop-reasons/", "")}</code>
+                </td>
+                <td className="tabular px-3 py-2.5 text-right">{pct(r.accuracy)}</td>
+                <td className="tabular px-3 py-2.5 text-right">{pct(r.falseReassurance.rate)}</td>
+                <td className="tabular px-3 py-2.5 text-right">{pct(r.falseAlarm.rate)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p>
+        <b>How often the held-out half was used.</b> Every version scored on the held-out texts is listed above: {runs.length} so far.
+        Nobody read them one by one, but each score says a little about them, and a rule change made after seeing a score is slightly fitted to it. Version 2.0.0 cut most errors
+        but raised false “never answered” labels; 2.1.0 is a targeted fix for that, developed and checked on the tuning half before this half was scored once more. A fresh set of
+        recently labelled texts would give a fully clean test.
+      </p>
+      <p>
+        On the half used for tuning, the rules score {pct(evaluation.dev.accuracy)}. The gap to the held-out {pct(f.accuracy)} shows how much they fit the examples they were written
+        from; the held-out figure is the honest one. Classifier <code>{evaluation.classifierVersion}</code>, dataset revision <code>{evaluation.dataset.revision.slice(0, 7)}</code>.
+        Reproduce with <code>npm run eval</code>.
+      </p>
+    </Section>
   );
 }
 
