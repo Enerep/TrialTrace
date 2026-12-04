@@ -4,6 +4,8 @@ import { VERDICT_META, VERDICT_ORDER } from "./classify/verdict";
 import { REASON_LABEL } from "./classify/stopReasons";
 import { ctgovStudyUrl, pubmedUrl } from "./links";
 
+const PUB_SOURCE = { RESULT: "results, linked by the sponsor", DERIVED: "auto-linked by NLM", FOUND: "found in PubMed, not linked by the registry" } as const;
+
 /** Pure exporters: the same dossier always produces the same files. */
 
 const subject = (d: Dossier) => [d.drug?.name ?? d.query.drug, d.query.condition].filter(Boolean).join(" × ");
@@ -70,8 +72,8 @@ export function toMarkdown(d: Dossier, roles: DrugRole[]): string {
 
   const pubs = trials.flatMap((t) => t.publications.map((p) => ({ ...p, nctId: t.nctId })));
   if (pubs.length) {
-    out.push(`## Linked publications (${pubs.length})`, "");
-    for (const p of pubs) out.push(`- ${p.citation}${p.pmid ? ` [PMID ${p.pmid}](${pubmedUrl(p.pmid)})` : ""} (${p.nctId}, ${p.type === "RESULT" ? "results" : "auto-linked"})`);
+    out.push(`## Publications (${pubs.length})`, "");
+    for (const p of pubs) out.push(`- ${p.citation}${p.pmid ? ` [PMID ${p.pmid}](${pubmedUrl(p.pmid)})` : ""} (${p.nctId}, ${PUB_SOURCE[p.type]})`);
     out.push("");
   }
 
@@ -163,7 +165,7 @@ export function toRis(d: Dossier, roles: DrugRole[]): string {
     if (t.startDate) out.push(`PY  - ${t.startDate.slice(0, 4)}`);
     out.push(`N1  - TrialTrace outcome: ${VERDICT_META[t.verdict].label}${t.whyStopped ? `; why stopped: ${t.whyStopped}` : ""}`, "ER  - ", "");
     for (const p of t.publications) {
-      out.push("TY  - JOUR", `TI  - ${p.citation}`, `N1  - Linked to ${t.nctId} (${p.type})`);
+      out.push("TY  - JOUR", `TI  - ${p.citation}`, `N1  - ${p.type === "FOUND" ? "Cites" : "Linked to"} ${t.nctId} (${PUB_SOURCE[p.type]})`);
       if (p.pmid) out.push(`AN  - PMID:${p.pmid}`, `UR  - ${pubmedUrl(p.pmid)}`);
       out.push("ER  - ", "");
     }

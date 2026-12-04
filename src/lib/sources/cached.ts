@@ -1,7 +1,8 @@
 import { cacheLife } from "next/cache";
-import type { BatchDrugInfo, DrugIdentity, DrugSource } from "../types";
+import type { BatchDrugInfo, DrugIdentity, DrugSource, Publication } from "../types";
 import * as chembl from "./chembl";
 import * as openTargets from "./opentargets";
+import { findPapersByNct } from "./pubmed";
 
 /*
  * Drug identity and approvals come from Open Targets, which serves ChEMBL's drug records from
@@ -58,6 +59,22 @@ async function batchEntry(names: string[]): Promise<Outcome<BatchResult>> {
       return { ok: false, error: `${message(first)}; ${message(second)}` };
     }
   }
+}
+
+/** Papers citing these trials. `ncts` must be sorted, so the same set of trials shares an entry. */
+async function papersEntry(ncts: string[]): Promise<Outcome<[string, Publication[]][]>> {
+  "use cache: remote";
+  cacheLife("days");
+  try {
+    return { ok: true, value: [...(await findPapersByNct(ncts)).entries()] };
+  } catch (e) {
+    cacheLife("seconds");
+    return { ok: false, error: message(e) };
+  }
+}
+
+export async function findPapersCached(ncts: string[]): Promise<Map<string, Publication[]>> {
+  return new Map(unwrap(await papersEntry([...new Set(ncts)].sort())));
 }
 
 /** `key` should be the normalised (trimmed, lower-case) drug query, so "Metformin" and "metformin" share an entry. */

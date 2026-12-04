@@ -205,7 +205,7 @@ export function TrialCard({ trial: t, dossier: d, onOpen }: { trial: AssessedTri
           </>
         )}
         {t.publications.length > 0 && (
-          <span className="inline-flex items-center gap-0.5" title="Linked publications">
+          <span className="inline-flex items-center gap-0.5" title="Publications">
             <FileText size={12} /> {t.publications.length}
           </span>
         )}

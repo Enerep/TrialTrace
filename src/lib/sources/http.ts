@@ -12,27 +12,38 @@ export class UpstreamError extends Error {
 }
 
 export async function getJson<T>(source: string, url: string, timeoutMs = 20_000): Promise<T> {
-  return request<T>(source, url, undefined, timeoutMs);
+  return request<T>(source, url, undefined, timeoutMs, "json");
 }
 
 /** POST a JSON body (e.g. a GraphQL query). Cached like `getJson`, keyed by URL and body. */
 export async function postJson<T>(source: string, url: string, body: unknown, timeoutMs = 20_000): Promise<T> {
-  return request<T>(source, url, JSON.stringify(body), timeoutMs);
+  return request<T>(source, url, { body: JSON.stringify(body), type: "application/json" }, timeoutMs, "json");
 }
 
-async function request<T>(source: string, url: string, body: string | undefined, timeoutMs: number): Promise<T> {
-  const key = body === undefined ? url : `${url}\n${body}`;
+/** POST form fields (NCBI E-utilities take long queries this way). Cached like `getJson`. */
+export async function postForm<K extends "json" | "text">(
+  source: string,
+  url: string,
+  fields: Record<string, string>,
+  kind: K,
+  timeoutMs = 20_000,
+): Promise<K extends "json" ? unknown : string> {
+  return request(source, url, { body: new URLSearchParams(fields).toString(), type: "application/x-www-form-urlencoded" }, timeoutMs, kind);
+}
+
+async function request<T>(source: string, url: string, body: { body: string; type: string } | undefined, timeoutMs: number, kind: "json" | "text"): Promise<T> {
+  const key = body === undefined ? url : `${url}\n${body.body}`;
   const cached = cache.get(key);
   if (cached && cached.expires > Date.now()) return cached.value as T;
 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const headers: Record<string, string> = { accept: "application/json", "user-agent": UA };
-    if (body !== undefined) headers["content-type"] = "application/json";
-    const res = await fetch(url, { method: body === undefined ? "GET" : "POST", headers, body, signal: ctrl.signal, cache: "no-store" });
+    const headers: Record<string, string> = { accept: kind === "json" ? "application/json" : "text/plain", "user-agent": UA };
+    if (body) headers["content-type"] = body.type;
+    const res = await fetch(url, { method: body ? "POST" : "GET", headers, body: body?.body, signal: ctrl.signal, cache: "no-store" });
     if (!res.ok) throw new UpstreamError(source, `HTTP ${res.status}`);
-    const value = (await res.json()) as T;
+    const value = (kind === "json" ? await res.json() : await res.text()) as T;
     remember(key, value);
     return value;
   } catch (e) {

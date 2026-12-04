@@ -25,6 +25,7 @@ TrialTrace does that reading for you, with deterministic rules you can audit:
 - A plain-language headline, an outcome bar and key numbers. Click any part to filter.
 - **Landscape view**: trials grouped by disease (or by drug), with approval status, outcome mix, furthest phase, participant counts and years.
 - **Timeline view**: every trial on a timeline, grouped by outcome.
+- **Papers the registry doesn't link.** For completed or lapsed trials with no results and no linked paper, TrialTrace searches PubMed for papers that cite the trial's NCT number. They arrive about a second after the rest and are marked "Found in PubMed".
 - **Trial list** with filters (outcome, phase, off-label only, has results), plus a detail drawer for each trial that explains why it got its label.
 - Exports to Markdown, CSV, RIS (for reference managers) and JSON, plus a print view. The Markdown and JSON reports record the generation time, the registry's data timestamp and the classifier version.
 - Shareable URLs, keyboard shortcuts (`/` to search, `Esc` to close), light and dark themes, and mobile layouts.
@@ -43,6 +44,9 @@ query ──► Open Targets (ChEMBL as backup): identity, salts, approved indic
                 │
                 ▼
      outcome per trial ──► dossier (streamed as NDJSON) ──► analysis in the browser
+                │
+                ▼
+     silent or lapsed trials ──► PubMed: papers citing the NCT number ──► updated dossier
 ```
 
 Each trial gets one of 12 outcomes. These are grouped into six families: evidence against, never answered, signal, read the paper, unknown, and ongoing. The full rules, and their limitations, are in the app at **`/methodology`**. That page is built from the same constants the code uses, so it cannot drift out of date.
@@ -68,10 +72,11 @@ Drug identities and approvals come from Open Targets, which answers in a second 
 | [ClinicalTrials.gov API v2](https://clinicaltrials.gov/data-api/api) (U.S. NLM) | Trials, arms, stop reasons, posted results, linked PubMed IDs | Public domain |
 | [Open Targets Platform](https://platform.opentargets.org/) | Drug identity, salts, approved indications, mechanisms (ChEMBL's drug records) | CC0 for Open Targets' own data; source records keep their licences |
 | [ChEMBL](https://www.ebi.ac.uk/chembl/) (EMBL-EBI) | Origin of the drug records; queried directly when Open Targets is unavailable | CC BY-SA 3.0 (queried live, with attribution; no derived database is redistributed) |
+| [PubMed](https://pubmed.ncbi.nlm.nih.gov/) via [NCBI E-utilities](https://www.ncbi.nlm.nih.gov/books/NBK25497/) (U.S. NLM) | Papers citing the NCT number of trials with no results or linked paper | NLM terms; only citations and PMIDs are shown, linking back to PubMed |
 | [MeSH](https://www.nlm.nih.gov/mesh/) (U.S. NLM) | Condition codes, hierarchy, therapeutic areas | NLM terms |
 | [Open Targets stop reasons](https://huggingface.co/datasets/opentargets/clinical_trial_reason_to_stop) | Measuring the classifier only (downloaded by `npm run eval`, not redistributed) | Apache-2.0 |
 
-All of these sources are public and need no API key.
+All of these sources are public and need no API key. An optional `NCBI_API_KEY` raises PubMed's rate limit.
 
 **What it cannot see:** trials registered only outside ClinicalTrials.gov (EU CTR/CTIS, ChiCTR, CTRI, ISRCTN…), unregistered studies, results that appear only in papers that never cite the NCT number, and preclinical work. Each dossier links out to search these.
 
@@ -94,7 +99,7 @@ No environment variables are required. The optional ones are documented in [`.en
 | --- | --- |
 | `npm run dev` | Development server |
 | `npm run build` / `npm start` | Production build and server |
-| `npm test` | Unit tests (classifier, verdict rules, role detection, p-value parsing, approval matching, Open Targets client) |
+| `npm test` | Unit tests (classifier, verdict rules, role detection, p-value parsing, approval matching, Open Targets and PubMed clients) |
 | `npm run eval` | Scores the classifier against the Open Targets dataset (downloads a pinned 1.9 MB file once). `EVAL_WRITE=1` updates the published results |
 | `npm run typecheck` | TypeScript check |
 | `npm run lint` | ESLint |
@@ -112,8 +117,8 @@ src/
   components/           UI (search sentence, outcome bar, results views)
   lib/
     classify/           Stop reasons, outcomes, drug role, therapeutic area (+ tests)
-    sources/            ClinicalTrials.gov, Open Targets and ChEMBL clients, shared cache
-    dossier.ts          Orchestration: search → classify → assemble
+    sources/            ClinicalTrials.gov, Open Targets, ChEMBL and PubMed clients, shared cache
+    dossier.ts          Orchestration: search → classify → assemble → find papers
     analyze.ts          Pure client-side grouping and headline
     export.ts           Markdown / CSV / RIS exports
 ```
