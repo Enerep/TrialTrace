@@ -58,6 +58,10 @@ export function SiteFooter() {
               ClinicalTrials.gov
             </a>{" "}
             (U.S. NLM, public domain) ·{" "}
+            <a className="underline decoration-line-2 underline-offset-2 hover:text-ink" href="https://platform.opentargets.org/" target="_blank" rel="noreferrer">
+              Open Targets
+            </a>{" "}
+            and{" "}
             <a className="underline decoration-line-2 underline-offset-2 hover:text-ink" href="https://www.ebi.ac.uk/chembl/" target="_blank" rel="noreferrer">
               ChEMBL
             </a>{" "}

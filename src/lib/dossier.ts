@@ -1,21 +1,24 @@
-import type { ApprovalRelation, AssessedTrial, Coverage, Dossier, DrugIdentity, MeshTerm, QueryMode, Trial, TrialDrug } from "./types";
+import type { ApprovalRelation, AssessedTrial, BatchDrugInfo, Coverage, Dossier, DrugIdentity, DrugSource, MeshTerm, QueryMode, Trial, TrialDrug } from "./types";
 import { classifyStopReason, CLASSIFIER_VERSION } from "./classify/stopReasons";
 import { summarisePrimaryResult } from "./classify/results";
 import { assignVerdict } from "./classify/verdict";
 import { assignRole, buildDrugMatcher } from "./classify/role";
 import { therapeuticArea } from "./classify/areas";
 import { getRegistryVersion, searchTrials, ctgovWebUrl } from "./sources/ctgov";
-import { titleCase, type BatchDrugInfo } from "./sources/chembl";
+import { titleCase } from "./sources/chembl";
+import { approvedMeshIds } from "./approvals";
 import { resolveDrugCached, resolveDrugsBatchCached } from "./sources/cached";
 import { UpstreamError, withDeadline } from "./sources/http";
 
 export const LIMITS = { pair: 1000, drug: 3000, condition: 3000 } as const;
 
 /**
- * How long a search waits for ChEMBL before answering without approval data. ChEMBL normally
- * answers in 1–3 s; when it is struggling we would rather show the trials than a spinner.
+ * How long a search waits for drug data before answering without approvals. Open Targets
+ * normally answers in 1–3 s; when it and the ChEMBL backup are struggling we would rather show
+ * the trials than a spinner.
  */
-const CHEMBL_DEADLINE_MS = { drug: 8_000, batch: 12_000 } as const;
+const DRUG_DEADLINE_MS = { drug: 8_000, batch: 12_000 } as const;
+const DRUG_SOURCES = "Open Targets and ChEMBL";
 
 type Progress = (step: string, detail?: string) => void;
 
@@ -29,18 +32,18 @@ export async function buildDossier(input: { drug?: string | null; condition?: st
   const coverage: Coverage[] = [];
   const now = new Date().toISOString();
 
-  // 1. Drug identity (ChEMBL) — runs in parallel with the registry search.
+  // 1. Drug identity (Open Targets, ChEMBL as backup) — runs in parallel with the registry search.
   let drug: DrugIdentity | null = null;
-  let chemblFailed = false;
-  if (drugQ) progress("identity", `Resolving “${drugQ}” in ChEMBL`);
+  let lookupFailed = false;
+  if (drugQ) progress("identity", `Resolving “${drugQ}” in Open Targets`);
   const drugPromise = drugQ
     ? withDeadline(
         resolveDrugCached(drugQ.toLowerCase()).then((d) => d && { ...d, query: drugQ }),
-        CHEMBL_DEADLINE_MS.drug,
-        "ChEMBL",
+        DRUG_DEADLINE_MS.drug,
+        DRUG_SOURCES,
       ).catch((e: unknown) => {
-        chemblFailed = true;
-        warnings.push(`ChEMBL lookup failed (${(e as Error).message}). Approved-indication checks are unavailable, so on/off-label status is unknown.`);
+        lookupFailed = true;
+        warnings.push(`Drug lookup failed (${(e as Error).message}). Approved-indication checks are unavailable, so on/off-label status is unknown.`);
         return null;
       })
     : Promise.resolve(null);
@@ -60,9 +63,9 @@ export async function buildDossier(input: { drug?: string | null; condition?: st
   const version = await versionPromise;
 
   drug = await drugPromise;
-  if (drugQ && !drug && !chemblFailed) warnings.push(`“${drugQ}” was not found in ChEMBL. Trials were matched by name only, and approval status is unknown.`);
+  if (drugQ && !drug && !lookupFailed) warnings.push(`“${drugQ}” was not found in Open Targets. Trials were matched by name only, and approval status is unknown.`);
   if (drug && drug.maxPhase !== null && drug.maxPhase < 4) {
-    warnings.push(`${drug.name} is not an approved drug according to ChEMBL (max phase ${drug.maxPhase}), so these trials are development attempts, not repurposing.`);
+    warnings.push(`${drug.name} is not an approved drug according to ${drug.source} (max phase ${drug.maxPhase}), so these trials are development attempts, not repurposing.`);
   }
 
   coverage.push({
@@ -85,7 +88,8 @@ export async function buildDossier(input: { drug?: string | null; condition?: st
   // 3. Interpret each trial
   progress("classify", `Classifying ${search.trials.length.toLocaleString("en-US")} trial outcomes`);
   const matcher = drugQ ? buildDrugMatcher(drug ? [...drug.synonyms, drug.name] : [drugQ]) : null;
-  const approvedIds = new Set((drug?.approvedIndications ?? []).map((m) => m.id));
+  const vocabulary = meshVocabulary(search.trials);
+  const approvedIds = approvedMeshIds(drug?.approvedIndications ?? [], vocabulary);
   const lineage = lineageIndex(search.trials);
   const resolvedCondition = condQ ? resolveCondition(condQ, search.trials) : null;
 
@@ -110,19 +114,28 @@ export async function buildDossier(input: { drug?: string | null; condition?: st
     const freq = new Map<string, number>();
     for (const t of trials) for (const d of t.drugs) freq.set(d.key, (freq.get(d.key) ?? 0) + 1);
     const top = [...freq.entries()].sort((a, b) => b[1] - a[1]).slice(0, 150).map(([k]) => k);
-    progress("approvals", `Checking approval status of ${top.length} drugs in ChEMBL`);
+    progress("approvals", `Checking approval status of ${top.length} drugs in Open Targets`);
     let info = new Map<string, BatchDrugInfo>();
+    let batchSource: DrugSource | null = null;
     try {
-      info = new Map(await withDeadline(resolveDrugsBatchCached(top), CHEMBL_DEADLINE_MS.batch, "ChEMBL"));
+      const res = await withDeadline(resolveDrugsBatchCached(top), DRUG_DEADLINE_MS.batch, DRUG_SOURCES);
+      info = new Map(res.entries);
+      batchSource = res.source;
     } catch (e) {
-      warnings.push(`ChEMBL batch lookup failed (${(e as Error).message}). Approval status is unknown for these drugs.`);
+      warnings.push(`Approval lookup failed (${(e as Error).message}). Approval status is unknown for these drugs.`);
     }
+    const idsByDrug = new Map<string, Set<string>>();
+    const approvedIdsOf = (hit: BatchDrugInfo) => {
+      let ids = idsByDrug.get(hit.chemblId);
+      if (!ids) idsByDrug.set(hit.chemblId, (ids = approvedMeshIds(hit.approved, vocabulary)));
+      return ids;
+    };
     trials = trials.map((t) => ({
       ...t,
       drugs: t.drugs.map((d) => {
         const hit = info.get(d.key.toUpperCase());
         if (!hit) return d;
-        const ids = new Set(hit.approved.map((m) => m.id));
+        const ids = approvedIdsOf(hit);
         return {
           ...d,
           label: hit.name,
@@ -134,18 +147,18 @@ export async function buildDossier(input: { drug?: string | null; condition?: st
       }),
     }));
     coverage.push({
-      source: "ChEMBL",
-      searched: `Approved indications (max phase 4) for the ${top.length} most-tested drugs, matched by exact name`,
+      source: batchSource ?? DRUG_SOURCES,
+      searched: `Approved indications for the ${top.length} most-tested drugs, matched by exact name`,
       retrieved: info.size,
       totalAvailable: freq.size,
       truncated: freq.size > top.length,
-      note: `Approval status checked for ${top.length} of ${freq.size} drugs; ${info.size} matched a ChEMBL record. Unmatched drugs (mostly development codes) show no approval badge.`,
+      note: `Approval status checked for ${top.length} of ${freq.size} drugs; ${info.size} matched a drug record. Unmatched drugs (mostly development codes) show no approval badge.`,
       asOf: now,
     });
   } else if (drug) {
     coverage.push({
-      source: "ChEMBL",
-      searched: `Molecule ${drug.chemblId}: synonyms, approved indications, mechanism`,
+      source: drug.source,
+      searched: `Drug ${drug.chemblId}: synonyms, approved indications, mechanism`,
       retrieved: drug.approvedIndications.length,
       totalAvailable: null,
       truncated: false,
@@ -192,6 +205,13 @@ function assess(t: Trial): AssessedTrial {
     area: therapeuticArea(t.conditionMesh, t.conditionAncestors),
     drugs: [],
   };
+}
+
+/** Every MeSH term the trials use for their conditions, with ancestors: what approvals are matched against by name. */
+function meshVocabulary(trials: Trial[]): MeshTerm[] {
+  const out = new Map<string, MeshTerm>();
+  for (const t of trials) for (const m of [...t.conditionMesh, ...t.conditionAncestors]) if (!out.has(m.id)) out.set(m.id, m);
+  return [...out.values()];
 }
 
 /**

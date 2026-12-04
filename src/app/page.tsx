@@ -138,7 +138,7 @@ export default function Home() {
               {
                 icon: Sparkles,
                 title: "Repurposing-aware",
-                body: "Each trial is compared with the drug's approved indications (ChEMBL), so on-label work is separated from genuine repurposing attempts.",
+                body: "Each trial is compared with the drug's approved indications (Open Targets and ChEMBL), so on-label work is separated from genuine repurposing attempts.",
               },
               {
                 icon: Receipt,

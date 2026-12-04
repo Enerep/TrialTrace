@@ -177,7 +177,7 @@ export function headline(d: Dossier, opts: ViewOptions = DEFAULT_VIEW): Headline
     title = `Yes. ${drug} has been tested in ${cond} in ${plural(counted.length, "registered trial")}.`;
     const exact = counted.filter((t) => t.approval === "exact").length;
     const narrower = counted.filter((t) => t.approval === "narrower").length;
-    if (exact > counted.length / 2) sentences.unshift(`Note: ${cond} is an approved indication of ${drug} (ChEMBL), so this isn't repurposing.`);
+    if (exact > counted.length / 2) sentences.unshift(`Note: ${cond} is an approved indication of ${drug} (${d.drug?.source ?? "drug records"}), so this isn't repurposing.`);
     else if (narrower > counted.length / 2) sentences.unshift(`Note: ${cond} is a subtype of an approved indication of ${drug}. Check the label before calling this repurposing.`);
   } else if (d.mode === "drug") {
     const groups = buildGroups(d, counted);

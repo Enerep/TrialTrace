@@ -74,7 +74,7 @@ export type Verdict =
 export type VerdictFamily = "negative" | "untested" | "signal" | "elsewhere" | "unknown" | "ongoing";
 
 /**
- * exact     — the condition IS an approved indication (ChEMBL max phase 4 for this indication)
+ * exact     — the condition IS an approved indication (approved or phase 4 for this indication)
  * narrower  — the condition is a MeSH subtype of an approved indication (e.g. type 1 diabetes under
  *             "Diabetes Mellitus"). Often still off-label in practice, so shown separately.
  * none      — unrelated to any approved indication: a repurposing attempt
@@ -94,6 +94,20 @@ export interface Publication {
 export interface MeshTerm {
   id: string;
   term: string;
+}
+
+/** Where drug identity and approvals came from. Open Targets first; ChEMBL when it is unavailable. */
+export type DrugSource = "Open Targets" | "ChEMBL";
+
+/** A disease the drug is approved for (or has reached phase 4 in), as the drug source records it. */
+export interface ApprovedIndication {
+  /** The source's disease id (EFO/MONDO/HP for Open Targets, MeSH for ChEMBL). */
+  id: string;
+  term: string;
+  /** MeSH descriptor ids from the source's cross-references; may be empty. */
+  mesh: string[];
+  /** Exact synonyms. With `term`, matched against the trials' MeSH terms when `mesh` misses them. */
+  synonyms: string[];
 }
 
 export interface Intervention {
@@ -167,24 +181,33 @@ export interface TrialDrug {
   chemblId: string | null;
   /** How the trial's condition relates to this drug's approved indications. null = unknown. */
   approval: ApprovalRelation | null;
-  /** Is this drug approved for anything (ChEMBL max phase 4)? null = unknown. */
+  /** Is this drug approved for anything? null = unknown. */
   approvedAnywhere: boolean | null;
 }
 
 export interface DrugIdentity {
   query: string;
+  source: DrugSource;
   chemblId: string | null;
   name: string;
   maxPhase: number | null;
   firstApproval: number | null;
   synonyms: string[];
-  approvedIndications: MeshTerm[];
+  approvedIndications: ApprovedIndication[];
   mechanisms: { action: string; target: string | null }[];
   /**
-   * Approved salt/forms merged in because ChEMBL does not link them to this record
+   * Approved salt/forms merged in because the source does not link them to this record
    * (e.g. "Lithium" → Lithium Carbonate, Lithium Citrate). Shown to the user for transparency.
    */
   relatedForms: { chemblId: string; name: string }[];
+}
+
+/** One drug from a batch lookup (condition mode): enough to say whether a trial is repurposing. */
+export interface BatchDrugInfo {
+  chemblId: string;
+  name: string;
+  maxPhase: number | null;
+  approved: ApprovedIndication[];
 }
 
 export interface Coverage {

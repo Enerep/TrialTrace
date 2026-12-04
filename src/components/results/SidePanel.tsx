@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { ArrowUpRight, EyeOff, FlaskConical, Receipt } from "lucide-react";
 import type { Dossier } from "@/lib/types";
-import { chemblUrl } from "@/lib/links";
+import { chemblUrl, openTargetsDrugUrl } from "@/lib/links";
 import { fmt } from "../tokens";
 
 export function SidePanel({ dossier: d }: { dossier: Dossier }) {
@@ -35,10 +35,15 @@ function DrugCard({ dossier: d }: { dossier: Dossier }) {
     <Card icon={<FlaskConical size={15} className="text-muted" />} title={drug.name}>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
         <dt className="text-muted">ChEMBL</dt>
-        <dd>
+        <dd className="flex flex-wrap items-baseline gap-x-3">
           <a href={chemblUrl(drug.chemblId!)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 font-mono text-xs underline decoration-line-2 underline-offset-2 hover:text-accent">
             {drug.chemblId} <ArrowUpRight size={11} />
           </a>
+          {drug.source === "Open Targets" && (
+            <a href={openTargetsDrugUrl(drug.chemblId!)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-xs text-muted underline decoration-line-2 underline-offset-2 hover:text-ink">
+              Open Targets <ArrowUpRight size={11} />
+            </a>
+          )}
         </dd>
         <dt className="text-muted">Status</dt>
         <dd>
@@ -54,7 +59,7 @@ function DrugCard({ dossier: d }: { dossier: Dossier }) {
       </dl>
       {drug.relatedForms.length > 0 && (
         <p className="mt-3 text-xs leading-relaxed text-muted">
-          Includes approved forms ChEMBL records separately:{" "}
+          Includes approved forms recorded separately:{" "}
           {drug.relatedForms.map((f, i) => (
             <span key={f.chemblId}>
               {i > 0 && ", "}
@@ -67,7 +72,7 @@ function DrugCard({ dossier: d }: { dossier: Dossier }) {
         </p>
       )}
       <div className="mt-4">
-        <div className="mb-1.5 text-xs text-muted">Approved indications (ChEMBL, phase 4)</div>
+        <div className="mb-1.5 text-xs text-muted">Approved indications ({drug.source}, incl. phase 4)</div>
         {drug.approvedIndications.length ? (
           <div className="flex flex-wrap gap-1">
             {drug.approvedIndications.map((m) => (
