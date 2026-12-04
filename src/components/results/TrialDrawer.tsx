@@ -10,6 +10,12 @@ import { StopReasonText, ReasonChips } from "../StopReasonText";
 import { VerdictChip } from "../VerdictBar";
 import { APPROVAL_META, ROLE_LABEL, STATUS_LABEL, VERDICT_COLOR, fmt } from "../tokens";
 
+const PUB_TYPE = {
+  RESULT: { badge: "RESULT", title: "Provided by the sponsor as a results publication" },
+  DERIVED: { badge: "AUTO-LINKED", title: "Auto-linked by NLM via the NCT number" },
+  FOUND: { badge: "FOUND IN PUBMED", title: "Not linked by the registry. Found by TrialTrace because the paper cites this trial's NCT number." },
+} as const;
+
 export function TrialDrawer({ trial: t, dossier: d, onClose }: { trial: AssessedTrial | null; dossier: Dossier; onClose: () => void }) {
   const panel = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
@@ -177,12 +183,12 @@ export function TrialDrawer({ trial: t, dossier: d, onClose }: { trial: Assessed
           )}
 
           {t.publications.length > 0 && (
-            <Section title={`Linked publications (${t.publications.length})`}>
+            <Section title={`Publications (${t.publications.length})`}>
               <ul className="space-y-2.5 text-sm">
                 {t.publications.map((p, i) => (
                   <li key={i} className="leading-relaxed text-ink-2">
-                    <span className="mr-1.5 rounded bg-paper-2 px-1.5 py-0.5 font-mono text-[10px] text-muted" title={p.type === "RESULT" ? "Provided by the sponsor as a results publication" : "Auto-linked by NLM via the NCT number"}>
-                      {p.type === "RESULT" ? "RESULT" : "AUTO-LINKED"}
+                    <span className={`mr-1.5 rounded px-1.5 py-0.5 font-mono text-[10px] ${p.type === "FOUND" ? "bg-accent/10 text-accent" : "bg-paper-2 text-muted"}`} title={PUB_TYPE[p.type].title}>
+                      {PUB_TYPE[p.type].badge}
                     </span>
                     {p.citation}{" "}
                     {p.pmid && (

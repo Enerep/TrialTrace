@@ -58,6 +58,14 @@ describe("assignVerdict", () => {
   it("completed with paper only", () => expect(verdictOf("COMPLETED", null, false, [], 2)).toBe("published"));
   it("completed with nothing = silent", () => expect(verdictOf("COMPLETED", null)).toBe("silent"));
   it("unknown status = lapsed", () => expect(verdictOf("UNKNOWN", null)).toBe("lapsed"));
+  it("a paper found in PubMed makes a silent or lapsed trial 'outcome reported', and says where it came from", () => {
+    const found = [{ pmid: "33773207", citation: "x", type: "FOUND" as const }];
+    for (const status of ["COMPLETED", "UNKNOWN"]) {
+      const v = assignVerdict({ ...base, status, whyStopped: null, publications: found }, null, "none", null);
+      expect(v.verdict).toBe("published");
+      expect(v.notes.join(" ")).toMatch(/found in PubMed/i);
+    }
+  });
   it("suspended without safety reason stays ongoing", () => expect(verdictOf("SUSPENDED", "funding review")).toBe("ongoing"));
 });
 

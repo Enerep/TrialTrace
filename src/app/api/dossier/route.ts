@@ -7,8 +7,9 @@ export const maxDuration = 60;
 /**
  * GET /api/dossier?drug=…&condition=…
  *
- * Streams newline-delimited JSON: zero or more {type:"progress"} events, then one
- * {type:"result"} (or {type:"error"}). Streaming keeps the UI honest about what is
+ * Streams newline-delimited JSON: zero or more {type:"progress"} events, then one or two
+ * {type:"result"} events (or an {type:"error"}). The first result can be a preview sent before
+ * the PubMed check; the last one is final. Streaming keeps the UI honest about what is
  * happening during multi-second registry pulls.
  */
 export async function GET(request: Request) {
@@ -21,7 +22,11 @@ export async function GET(request: Request) {
     async start(controller) {
       const send = (e: ProgressEvent) => controller.enqueue(encoder.encode(JSON.stringify(e) + "\n"));
       try {
-        const dossier = await buildDossier({ drug, condition }, (step, detail) => send({ type: "progress", step, detail }));
+        const dossier = await buildDossier(
+          { drug, condition },
+          (step, detail) => send({ type: "progress", step, detail }),
+          (preview) => send({ type: "result", dossier: preview }),
+        );
         send({ type: "result", dossier });
       } catch (e) {
         send({ type: "error", message: (e as Error).message || "Something went wrong." });

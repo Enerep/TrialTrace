@@ -24,8 +24,9 @@ const RULES: [string, string][] = [
   ["Completed, every posted superiority primary analysis p ≥ 0.05", "Null primary result"],
   ["Completed, any posted primary analysis p < 0.05", "Significant difference (direction not interpreted)"],
   ["Completed, only descriptive or non-inferiority results, or a linked publication", "Outcome reported (read it)"],
-  ["Completed, no results, no linked publication", "Silent"],
-  ["Status unknown (not verified for 2+ years)", "Lapsed (or Outcome reported if publications are linked)"],
+  ["Completed, no results or linked publication, but a PubMed paper cites its NCT number", "Outcome reported (read it)"],
+  ["Completed, no results, no linked or citing publication", "Silent"],
+  ["Status unknown (not verified for 2+ years)", "Lapsed (or Outcome reported if a paper is linked or found)"],
 ];
 
 export default function Methodology() {
@@ -154,6 +155,11 @@ export default function Methodology() {
             comparison may be dose against dose, and multiple comparisons are not adjusted. Non-inferiority and equivalence analyses are not interpreted. A null result from a trial that
             stopped early is reported as underpowered, not as a failure.
           </p>
+          <p>
+            <b>About papers found in PubMed.</b> For completed or lapsed trials with no posted results and no linked paper, TrialTrace searches PubMed for papers whose databank list,
+            title or abstract carries the trial&rsquo;s NCT number. Reviews, meta-analyses, commentary and protocols are skipped, because they cite a trial without reporting it. A
+            found paper is marked “Found in PubMed”. It may report a secondary analysis rather than the primary result, so read it.
+          </p>
         </Section>
 
         <Accuracy />
@@ -185,6 +191,10 @@ export default function Methodology() {
             <li>
               <A href="https://www.ebi.ac.uk/chembl/">ChEMBL</A>, EMBL-EBI. CC BY-SA 3.0. The origin of the drug records, and queried directly when Open Targets is unavailable. Used
               live with attribution; no derived database is redistributed.
+            </li>
+            <li>
+              <A href="https://pubmed.ncbi.nlm.nih.gov/">PubMed</A>, via NCBI E-utilities, U.S. National Library of Medicine. Used live to find papers that cite a trial&rsquo;s NCT
+              number; only titles, authors and PMIDs are shown, with links back to PubMed.
             </li>
             <li>
               <A href="https://www.nlm.nih.gov/mesh/">MeSH</A>, U.S. National Library of Medicine. Used for condition codes, hierarchy and therapeutic areas.

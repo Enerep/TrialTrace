@@ -66,8 +66,8 @@ export type Verdict =
   | "stopped_unclear"
   | "significant"
   | "early_benefit"
-  | "published" // completed; outcome lives in a linked publication
-  | "silent" // completed; no posted results and no linked publication
+  | "published" // completed; outcome lives in a linked or found publication
+  | "silent" // completed; no posted results and no linked or found publication
   | "ongoing"
   | "lapsed"; // status not verified for 2+ years
 
@@ -87,8 +87,11 @@ export type DrugRole = "investigational" | "background" | "comparator" | "unmatc
 export interface Publication {
   pmid: string | null;
   citation: string;
-  /** RESULT = provided by sponsor as results; DERIVED = auto-linked by NLM via NCT number. */
-  type: "RESULT" | "DERIVED";
+  /**
+   * RESULT = provided by the sponsor as results; DERIVED = auto-linked by NLM via the NCT number;
+   * FOUND = found by TrialTrace in PubMed (cites the NCT number) but not linked by the registry.
+   */
+  type: "RESULT" | "DERIVED" | "FOUND";
 }
 
 export interface MeshTerm {

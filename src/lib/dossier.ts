@@ -1,4 +1,4 @@
-import type { ApprovalRelation, AssessedTrial, BatchDrugInfo, Coverage, Dossier, DrugIdentity, DrugSource, MeshTerm, QueryMode, Trial, TrialDrug } from "./types";
+import type { ApprovalRelation, AssessedTrial, BatchDrugInfo, Coverage, Dossier, DrugIdentity, DrugSource, MeshTerm, Publication, QueryMode, Trial, TrialDrug } from "./types";
 import { classifyStopReason, CLASSIFIER_VERSION } from "./classify/stopReasons";
 import { summarisePrimaryResult } from "./classify/results";
 import { assignVerdict } from "./classify/verdict";
@@ -7,7 +7,7 @@ import { therapeuticArea } from "./classify/areas";
 import { getRegistryVersion, searchTrials, ctgovWebUrl } from "./sources/ctgov";
 import { titleCase } from "./sources/chembl";
 import { approvedMeshIds } from "./approvals";
-import { resolveDrugCached, resolveDrugsBatchCached } from "./sources/cached";
+import { findPapersCached, resolveDrugCached, resolveDrugsBatchCached } from "./sources/cached";
 import { UpstreamError, withDeadline } from "./sources/http";
 
 export const LIMITS = { pair: 1000, drug: 3000, condition: 3000 } as const;
@@ -19,10 +19,20 @@ export const LIMITS = { pair: 1000, drug: 3000, condition: 3000 } as const;
  */
 const DRUG_DEADLINE_MS = { drug: 8_000, batch: 12_000 } as const;
 const DRUG_SOURCES = "Open Targets and ChEMBL";
+/** PubMed normally answers in 1–3 s, even for a thousand trials. */
+const PAPERS_DEADLINE_MS = 8_000;
 
 type Progress = (step: string, detail?: string) => void;
 
-export async function buildDossier(input: { drug?: string | null; condition?: string | null }, progress: Progress = () => {}): Promise<Dossier> {
+/**
+ * Builds the dossier. `onPreview` receives a complete dossier as soon as the registry and drug
+ * data are in, before the slower PubMed check; the returned dossier is the final one.
+ */
+export async function buildDossier(
+  input: { drug?: string | null; condition?: string | null },
+  progress: Progress = () => {},
+  onPreview: (d: Dossier) => void = () => {},
+): Promise<Dossier> {
   const drugQ = clean(input.drug);
   const condQ = clean(input.condition);
   if (!drugQ && !condQ) throw new Error("Enter a drug, a condition, or both.");
@@ -169,7 +179,7 @@ export async function buildDossier(input: { drug?: string | null; condition?: st
   progress("assemble", "Assembling dossier");
   // Ancestors were only needed for area / approval checks; drop them to keep the payload small.
   trials = trials.map((t) => ({ ...t, conditionAncestors: [] }));
-  return {
+  const dossier: Dossier = {
     version: 1,
     generatedAt: now,
     classifierVersion: CLASSIFIER_VERSION,
@@ -182,6 +192,50 @@ export async function buildDossier(input: { drug?: string | null; condition?: st
     coverage,
     warnings,
     blindSpots: blindSpots(drugQ, condQ),
+  };
+
+  // 5. Completed or lapsed trials with no results and no linked paper: look for papers citing
+  //    them. The dossier is shown first and updated when PubMed answers, so this never delays it.
+  const unlinked = trials.filter((t) => t.verdict === "silent" || t.verdict === "lapsed");
+  if (unlinked.length === 0) return dossier;
+  const n = unlinked.length.toLocaleString("en-US");
+  const pubmed = (retrieved: number, note: string): Coverage => ({
+    source: "PubMed",
+    searched: `Papers citing the NCT number of the ${n} trials with no posted results or linked paper`,
+    retrieved,
+    totalAvailable: null,
+    truncated: false,
+    note,
+    asOf: now,
+  });
+  onPreview({ ...dossier, coverage: [...coverage, pubmed(0, "Checking now. Results update when PubMed answers.")] });
+
+  let found = new Map<string, Publication[]>();
+  let failed: string | null = null;
+  try {
+    found = await withDeadline(findPapersCached(unlinked.map((t) => t.nctId)), PAPERS_DEADLINE_MS, "PubMed");
+  } catch (e) {
+    failed = (e as Error).message;
+  }
+  return {
+    ...dossier,
+    trials: trials.map((t) => {
+      const papers = found.get(t.nctId);
+      if (!papers) return t;
+      // Only the publication-dependent fields change; the rest was assessed with full MeSH ancestry.
+      const v = assess({ ...t, publications: [...t.publications, ...papers] });
+      return { ...t, publications: v.publications, verdict: v.verdict, verdictNotes: v.verdictNotes };
+    }),
+    coverage: [
+      ...coverage,
+      pubmed(
+        [...found.values()].reduce((sum, ps) => sum + ps.length, 0),
+        failed
+          ? "Check failed; see warnings."
+          : `Found papers for ${found.size} of ${n} trials. Reviews and protocols are excluded. Papers that never cite the NCT number are not found.`,
+      ),
+    ],
+    warnings: failed ? [...warnings, `The PubMed check for unlinked papers failed (${failed}). Trials shown as silent or lapsed may still have papers.`] : warnings,
   };
 }
 
@@ -309,7 +363,7 @@ function blindSpots(drug: string | null, cond: string | null): Dossier["blindSpo
     {
       label: "PubMed: case reports, small and unregistered studies",
       url: `https://pubmed.ncbi.nlm.nih.gov/?${new URLSearchParams({ term: pubmedTerm })}`,
-      why: "Many investigator-led and off-label attempts were never registered. Only publications linked to a registered trial are included here.",
+      why: "Many investigator-led and off-label attempts were never registered. Only papers linked to, or citing, a registered trial are included here.",
     },
     {
       label: "Europe PMC: preprints and full text",

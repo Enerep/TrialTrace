@@ -13,13 +13,14 @@ export type DossierState =
   | { status: "done"; steps: Step[]; dossier: Dossier }
   | { status: "error"; steps: Step[]; message: string };
 
-/** Streams /api/dossier (NDJSON) and exposes live progress plus the final dossier. */
+/** Streams /api/dossier (NDJSON) and exposes live progress, then the dossier (a preview, replaced by the final one). */
 export function useDossier(drug: string | null, condition: string | null): DossierState {
   const [state, setState] = useState<DossierState>({ status: "loading", steps: [] });
 
   useEffect(() => {
     const ctrl = new AbortController();
     const steps: Step[] = [];
+    let shown = false; // a result is on screen: later progress must not hide it
     // Reset happens via `key` on the consumer; this effect only streams.
     (async () => {
       try {
@@ -42,11 +43,14 @@ export function useDossier(drug: string | null, condition: string | null): Dossi
             if (!line) continue;
             const ev = JSON.parse(line) as ProgressEvent;
             if (ev.type === "progress") {
+              if (shown) continue;
               const last = steps[steps.length - 1];
               if (last && last.step === ev.step) last.detail = ev.detail;
               else steps.push({ step: ev.step, detail: ev.detail });
               setState({ status: "loading", steps: [...steps] });
             } else if (ev.type === "result") {
+              // The first result may be a preview; a second one replaces it.
+              shown = true;
               setState({ status: "done", steps: [...steps], dossier: ev.dossier });
             } else {
               setState({ status: "error", steps: [...steps], message: ev.message });

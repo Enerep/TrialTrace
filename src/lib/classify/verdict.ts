@@ -17,6 +17,7 @@ export function assignVerdict(trial: Pick<Trial, "status" | "whyStopped" | "publ
   const status = trial.status;
   const reasons = stop?.reasons ?? [];
   const resultPubs = trial.publications.length;
+  const onlyFound = resultPubs > 0 && trial.publications.every((p) => p.type === "FOUND");
 
   if (stop && isDsmbStop(stop.text)) notes.push("Stopped on the recommendation of a data monitoring committee.");
 
@@ -68,13 +69,16 @@ export function assignVerdict(trial: Pick<Trial, "status" | "whyStopped" | "publ
       return { verdict: "published", notes: [...notes, primaryNote ?? "Results posted on the registry."] };
     }
     if (resultPubs > 0) {
+      if (onlyFound) return { verdict: "published", notes: [...notes, "Found in PubMed: a paper citing this trial's NCT number, which the registry does not link. Outcome must be read from the paper."] };
       return { verdict: "published", notes: [...notes, `${resultPubs} linked publication${resultPubs > 1 ? "s" : ""} — outcome must be read from the paper.`] };
     }
-    return { verdict: "silent", notes: [...notes, "Completed, but no results posted and no linked publication found."] };
+    return { verdict: "silent", notes: [...notes, "Completed, but no results posted, no linked publication, and no paper citing it found in PubMed."] };
   }
 
   if (status === "UNKNOWN") {
-    if (resultPubs > 0) return { verdict: "published", notes: [...notes, "Status not verified for 2+ years, but publications are linked."] };
+    if (resultPubs > 0) {
+      return { verdict: "published", notes: [...notes, onlyFound ? "Status not verified for 2+ years, but a paper citing it was found in PubMed." : "Status not verified for 2+ years, but publications are linked."] };
+    }
     return { verdict: "lapsed", notes: [...notes, "Status not verified by the sponsor for 2+ years — fate unknown."] };
   }
 
