@@ -65,7 +65,11 @@ export function SiteFooter() {
             <a className="underline decoration-line-2 underline-offset-2 hover:text-ink" href="https://www.ebi.ac.uk/chembl/" target="_blank" rel="noreferrer">
               ChEMBL
             </a>{" "}
-            (EMBL-EBI, CC BY-SA 3.0) · MeSH (NLM)
+            (EMBL-EBI, CC BY-SA 3.0) ·{" "}
+            <a className="underline decoration-line-2 underline-offset-2 hover:text-ink" href="https://pubmed.ncbi.nlm.nih.gov/" target="_blank" rel="noreferrer">
+              PubMed
+            </a>{" "}
+            and MeSH (NLM)
           </p>
         </div>
         <div className="space-y-1.5">
