@@ -12,16 +12,28 @@ export class UpstreamError extends Error {
 }
 
 export async function getJson<T>(source: string, url: string, timeoutMs = 20_000): Promise<T> {
-  const cached = cache.get(url);
+  return request<T>(source, url, undefined, timeoutMs);
+}
+
+/** POST a JSON body (e.g. a GraphQL query). Cached like `getJson`, keyed by URL and body. */
+export async function postJson<T>(source: string, url: string, body: unknown, timeoutMs = 20_000): Promise<T> {
+  return request<T>(source, url, JSON.stringify(body), timeoutMs);
+}
+
+async function request<T>(source: string, url: string, body: string | undefined, timeoutMs: number): Promise<T> {
+  const key = body === undefined ? url : `${url}\n${body}`;
+  const cached = cache.get(key);
   if (cached && cached.expires > Date.now()) return cached.value as T;
 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { headers: { accept: "application/json", "user-agent": UA }, signal: ctrl.signal, cache: "no-store" });
+    const headers: Record<string, string> = { accept: "application/json", "user-agent": UA };
+    if (body !== undefined) headers["content-type"] = "application/json";
+    const res = await fetch(url, { method: body === undefined ? "GET" : "POST", headers, body, signal: ctrl.signal, cache: "no-store" });
     if (!res.ok) throw new UpstreamError(source, `HTTP ${res.status}`);
     const value = (await res.json()) as T;
-    remember(url, value);
+    remember(key, value);
     return value;
   } catch (e) {
     if (e instanceof UpstreamError) throw e;

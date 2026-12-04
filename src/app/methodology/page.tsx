@@ -70,15 +70,19 @@ export default function Methodology() {
             </li>
           </ul>
           <p>
-            Only tested-drug trials are counted by default. You can include the others with one click. Drug names are matched against every ChEMBL synonym and salt form as whole words,
+            Only tested-drug trials are counted by default. You can include the others with one click. Drug names are matched against every ChEMBL synonym, trade name and salt form as whole words,
             tolerating one typo in long names (registries contain “Hydroxycloroquine”).
           </p>
         </Section>
 
         <Section n="3" title="Is it repurposing?">
           <p>
-            Each drug is resolved in <A href="https://www.ebi.ac.uk/chembl/">ChEMBL</A> to its parent molecule, its salts, and any approved forms ChEMBL keeps as separate records. Its{" "}
-            <b>approved indications</b> are the ChEMBL drug–indication records with max phase 4. The trial&rsquo;s condition is then compared through the MeSH hierarchy:
+            Each drug is resolved through the <A href="https://platform.opentargets.org/">Open Targets Platform</A>, which serves ChEMBL&rsquo;s drug records, to its parent molecule,
+            its salts, and any approved forms recorded separately. Its <b>approved indications</b> are the diseases it has reached approval for, on any of these forms (from drug labels,
+            or phase 4 trials, the same convention as ChEMBL&rsquo;s “max phase 4”). Diseases are matched to the trials&rsquo; MeSH conditions by MeSH cross-reference, or failing
+            that by exact name or synonym; nothing is matched loosely. If Open Targets is unavailable, ChEMBL&rsquo;s own API is used instead. On twelve commonly searched drugs,
+            this finds about 90% of the approved indications ChEMBL lists. A missed one shows as off-label: simvastatin trials coded only as “Dyslipidemias” are an example. The
+            trial&rsquo;s condition is then compared through the MeSH hierarchy:
           </p>
           <ul>
             <li>
@@ -175,7 +179,12 @@ export default function Methodology() {
               RESULT and NLM auto-linked (DERIVED) references.
             </li>
             <li>
-              <A href="https://www.ebi.ac.uk/chembl/">ChEMBL</A>, EMBL-EBI. CC BY-SA 3.0. Used live for identity and approvals, with attribution. No derived database is redistributed.
+              <A href="https://platform.opentargets.org/">Open Targets Platform</A>. Its own data is CC0; the drug records it serves come from ChEMBL and other sources and keep their
+              licences. Used live for drug identity and approvals.
+            </li>
+            <li>
+              <A href="https://www.ebi.ac.uk/chembl/">ChEMBL</A>, EMBL-EBI. CC BY-SA 3.0. The origin of the drug records, and queried directly when Open Targets is unavailable. Used
+              live with attribution; no derived database is redistributed.
             </li>
             <li>
               <A href="https://www.nlm.nih.gov/mesh/">MeSH</A>, U.S. National Library of Medicine. Used for condition codes, hierarchy and therapeutic areas.

@@ -14,7 +14,7 @@ TrialTrace does that reading for you, with deterministic rules you can audit:
 
 - **Failure is evidence.** It separates *evidence against* (safety stops, futility, null primary results, trials superseded by outside evidence) from *never answered* (stopped for recruitment, funding, business or logistics reasons). A trial abandoned for lack of funding says nothing about the drug.
 - **Is the drug really being tested?** Each trial's arms decide the drug's role: tested drug, background therapy, active comparator, or only mentioned. By default only the tested-drug trials are counted.
-- **Is it repurposing?** Each trial's condition is compared with the drug's approved indications (ChEMBL) through the MeSH hierarchy. The result is *approved*, *subtype of approved* or *off-label*.
+- **Is it repurposing?** Each trial's condition is compared with the drug's approved indications (Open Targets, serving ChEMBL's drug records) through the MeSH hierarchy. The result is *approved*, *subtype of approved* or *off-label*.
 - **No AI-written claims.** Every label comes from a published rule and links to the record that produced it. The stop-reason classifier highlights the exact words it matched. The same input always gives the same output.
 - **Coverage is stated.** Every dossier includes a receipt: which sources were searched, how many records were retrieved and the registry's data timestamp. It also links to the places TrialTrace cannot see.
 
@@ -32,7 +32,7 @@ TrialTrace does that reading for you, with deterministic rules you can audit:
 ## How it works
 
 ```
-query ──► ChEMBL: identity, salts, approved indications, mechanism
+query ──► Open Targets (ChEMBL as backup): identity, salts, approved indications, mechanism
       └─► ClinicalTrials.gov API v2: interventional trials (with synonym expansion)
                 │
                 ▼
@@ -59,14 +59,15 @@ The stop-reason rules are measured against the [Open Targets clinical trial stop
 
 The full tables, what the errors look like, and every version scored on the held-out half are on the Methodology page. Reproduce with `npm run eval`.
 
-Drug identities and approvals from ChEMBL are cached for a day. Searches stop waiting for ChEMBL after a few seconds and say so, so a ChEMBL outage costs approval labels, never the answer.
+Drug identities and approvals come from Open Targets, which answers in a second or two, with ChEMBL's own API as the backup. They are cached for a day. Searches stop waiting for drug data after a few seconds and say so, so an outage costs approval labels, never the answer.
 
 ## Data sources and licences
 
 | Source | Used for | Licence |
 | --- | --- | --- |
 | [ClinicalTrials.gov API v2](https://clinicaltrials.gov/data-api/api) (U.S. NLM) | Trials, arms, stop reasons, posted results, linked PubMed IDs | Public domain |
-| [ChEMBL](https://www.ebi.ac.uk/chembl/) (EMBL-EBI) | Drug identity, salts, approved indications, mechanisms | CC BY-SA 3.0 (queried live, with attribution; no derived database is redistributed) |
+| [Open Targets Platform](https://platform.opentargets.org/) | Drug identity, salts, approved indications, mechanisms (ChEMBL's drug records) | CC0 for Open Targets' own data; source records keep their licences |
+| [ChEMBL](https://www.ebi.ac.uk/chembl/) (EMBL-EBI) | Origin of the drug records; queried directly when Open Targets is unavailable | CC BY-SA 3.0 (queried live, with attribution; no derived database is redistributed) |
 | [MeSH](https://www.nlm.nih.gov/mesh/) (U.S. NLM) | Condition codes, hierarchy, therapeutic areas | NLM terms |
 | [Open Targets stop reasons](https://huggingface.co/datasets/opentargets/clinical_trial_reason_to_stop) | Measuring the classifier only (downloaded by `npm run eval`, not redistributed) | Apache-2.0 |
 
@@ -93,7 +94,7 @@ No environment variables are required. The optional ones are documented in [`.en
 | --- | --- |
 | `npm run dev` | Development server |
 | `npm run build` / `npm start` | Production build and server |
-| `npm test` | Unit tests (classifier, verdict rules, role detection, p-value parsing) |
+| `npm test` | Unit tests (classifier, verdict rules, role detection, p-value parsing, approval matching, Open Targets client) |
 | `npm run eval` | Scores the classifier against the Open Targets dataset (downloads a pinned 1.9 MB file once). `EVAL_WRITE=1` updates the published results |
 | `npm run typecheck` | TypeScript check |
 | `npm run lint` | ESLint |
@@ -111,7 +112,7 @@ src/
   components/           UI (search sentence, outcome bar, results views)
   lib/
     classify/           Stop reasons, outcomes, drug role, therapeutic area (+ tests)
-    sources/            ClinicalTrials.gov and ChEMBL clients, shared cache
+    sources/            ClinicalTrials.gov, Open Targets and ChEMBL clients, shared cache
     dossier.ts          Orchestration: search → classify → assemble
     analyze.ts          Pure client-side grouping and headline
     export.ts           Markdown / CSV / RIS exports
@@ -129,6 +130,8 @@ The most valuable contributions are corrections to classifications. If a trial i
 2. Adjust the rules until `npm test` passes.
 3. Bump `CLASSIFIER_VERSION` if the change alters any existing output, then run `EVAL_WRITE=1 npm run eval` and commit the updated results. A test fails if you forget. The previous version's held-out scores move to the results' `history`, which the Methodology page lists.
 4. Never tune rules by reading examples from the evaluation's held-out half. Its numbers are only honest while nobody fits to it.
+
+Every pull request runs the typecheck, lint and unit tests on GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 
 ## Roadmap
 

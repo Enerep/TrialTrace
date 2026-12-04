@@ -1,4 +1,4 @@
-import type { DrugIdentity, MeshTerm } from "../types";
+import type { ApprovedIndication, BatchDrugInfo, DrugIdentity, MeshTerm } from "../types";
 import { getJson, qs } from "./http";
 
 /**
@@ -54,25 +54,19 @@ export async function resolveDrug(query: string): Promise<DrugIdentity | null> {
 
   return {
     query: q,
+    source: "ChEMBL",
     chemblId: parentId,
     name: titleCase(main.pref_name ?? best.pref_name ?? q),
     maxPhase: phases.length ? Math.max(...phases) : null,
     firstApproval: approvals.length ? Math.min(...approvals) : null,
     synonyms: [...synonyms].sort((a, b) => a.localeCompare(b)),
-    approvedIndications: dedupeMesh((indRes.drug_indications ?? []).map((i: any) => ({ id: i.mesh_id, term: i.mesh_heading }))),
+    approvedIndications: asApproved((indRes.drug_indications ?? []).map((i: any) => ({ id: i.mesh_id, term: i.mesh_heading }))),
     mechanisms: dedupeBy(
       (mechRes.mechanisms ?? []).map((m: any) => ({ action: m.mechanism_of_action as string, target: (m.target_chembl_id as string) ?? null })),
       (m) => m.action,
     ),
     relatedForms: related.map((r) => ({ chemblId: r.id, name: r.name })),
   };
-}
-
-export interface BatchDrugInfo {
-  chemblId: string;
-  name: string;
-  maxPhase: number | null;
-  approved: MeshTerm[];
 }
 
 /**
@@ -115,25 +109,26 @@ export async function resolveDrugsBatch(names: string[]): Promise<Map<string, Ba
     list.push({ id: ind.mesh_id, term: ind.mesh_heading });
     approvedByParent.set(ind.parent_molecule_chembl_id, list);
   }
-  for (const v of out.values()) v.approved = dedupeMesh(approvedByParent.get(v.chemblId) ?? []);
+  for (const v of out.values()) v.approved = asApproved(approvedByParent.get(v.chemblId) ?? []);
   return out;
 }
 
-function chunks<T>(xs: T[], size: number): T[][] {
+export function chunks<T>(xs: T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < xs.length; i += size) out.push(xs.slice(i, i + size));
   return out;
 }
 
 
-function dedupeMesh(xs: MeshTerm[]): MeshTerm[] {
+/** ChEMBL drug indications are MeSH-coded already. */
+function asApproved(xs: MeshTerm[]): ApprovedIndication[] {
   return dedupeBy(
     xs.filter((x) => x.id),
     (x) => x.id,
-  );
+  ).map((m) => ({ id: m.id, term: m.term, mesh: [m.id], synonyms: [] }));
 }
 
-function dedupeBy<T>(xs: T[], key: (x: T) => string): T[] {
+export function dedupeBy<T>(xs: T[], key: (x: T) => string): T[] {
   const seen = new Set<string>();
   return xs.filter((x) => (seen.has(key(x)) ? false : (seen.add(key(x)), true)));
 }
