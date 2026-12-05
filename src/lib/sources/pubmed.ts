@@ -9,7 +9,8 @@ import { postForm } from "./http";
  * miss some, and abstract mentions are not linked at all.
  * https://www.ncbi.nlm.nih.gov/books/NBK25497/
  *
- * Without an API key NCBI allows 3 requests a second; NCBI_API_KEY raises that to 10.
+ * Without an API key NCBI allows 3 requests a second; NCBI_API_KEY raises that to 10. Every
+ * request waits its turn (see `eutils`), so a big search can't trip the limit.
  */
 const EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils";
 const SOURCE = "PubMed";
@@ -26,6 +27,43 @@ const PROTOCOL_TITLE = /\b(study|trial)? ?protocol\b|\brationale and design\b|\b
 function common(): Record<string, string> {
   const key = process.env.NCBI_API_KEY;
   return { db: "pubmed", tool: "TrialTrace", ...(key ? { api_key: key } : {}) };
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Start times of this server's recent E-utilities requests, oldest first. */
+const recent: number[] = [];
+
+/** Wait until starting one more request keeps this server within NCBI's per-second limit. */
+async function turn(): Promise<void> {
+  const perSecond = process.env.NCBI_API_KEY ? 10 : 3;
+  for (;;) {
+    const now = Date.now();
+    while (recent.length && now - recent[0] >= 1_000) recent.shift();
+    if (recent.length < perSecond) {
+      recent.push(now);
+      return;
+    }
+    await sleep(1_000 - (now - recent[0]) + 10);
+  }
+}
+
+/**
+ * One E-utilities request, in turn. Retried once when NCBI answers 429 (too many requests),
+ * which can still happen when several server instances share the limit.
+ */
+async function eutils<K extends "json" | "text">(tool: "esearch" | "efetch", fields: Record<string, string>, kind: K) {
+  const send = async () => {
+    await turn();
+    return postForm(SOURCE, `${EUTILS}/${tool}.fcgi`, { ...common(), ...fields }, kind, 15_000);
+  };
+  try {
+    return await send();
+  } catch (e) {
+    if (!/HTTP 429/.test((e as Error).message)) throw e;
+    await sleep(1_000);
+    return send();
+  }
 }
 
 export interface MedlineRecord {
@@ -88,22 +126,16 @@ export async function findPapersByNct(ncts: string[]): Promise<Map<string, Publi
   const out = new Map<string, Publication[]>();
   if (wanted.size === 0) return out;
 
-  // 1. Search: at most 3 requests at a time, a second apart, to stay inside NCBI's rate limit.
-  const groups = chunks([...wanted], PER_SEARCH);
+  // 1. Search, a few hundred trials at a time.
+  const results = await Promise.all(
+    chunks([...wanted], PER_SEARCH).map((g) => eutils("esearch", { term: g.map((n) => `${n}[si] OR ${n}[tiab]`).join(" OR "), retmax: "10000", retmode: "json" }, "json")),
+  );
   const pmids = new Set<string>();
-  for (let i = 0; i < groups.length; i += 3) {
-    if (i > 0) await new Promise((r) => setTimeout(r, 1_000));
-    const results = await Promise.all(
-      groups.slice(i, i + 3).map((g) =>
-        postForm(SOURCE, `${EUTILS}/esearch.fcgi`, { ...common(), term: g.map((n) => `${n}[si] OR ${n}[tiab]`).join(" OR "), retmax: "10000", retmode: "json" }, "json", 15_000),
-      ),
-    );
-    for (const r of results) for (const id of (r as { esearchresult?: { idlist?: string[] } }).esearchresult?.idlist ?? []) pmids.add(id);
-  }
+  for (const r of results) for (const id of (r as { esearchresult?: { idlist?: string[] } }).esearchresult?.idlist ?? []) pmids.add(id);
   if (pmids.size === 0) return out;
 
   // 2. Fetch the papers, and keep the trials each one cites.
-  const text = await postForm(SOURCE, `${EUTILS}/efetch.fcgi`, { ...common(), id: [...pmids].join(","), rettype: "medline", retmode: "text" }, "text", 15_000);
+  const text = await eutils("efetch", { id: [...pmids].join(","), rettype: "medline", retmode: "text" }, "text");
   const records = parseMedline(text).sort((a, b) => b.year.localeCompare(a.year));
   for (const r of records) {
     for (const nct of citedTrials(r)) {

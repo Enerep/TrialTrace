@@ -94,6 +94,31 @@ describe("findPapersByNct", () => {
     expect(found.get("NCT04068246")).toEqual([{ pmid: "33773207", citation: expect.stringContaining("Abdallah MS"), type: "FOUND" }]);
   });
 
+  it("never starts more than 3 requests in a second, and retries once when NCBI says 429", async () => {
+    const starts: number[] = [];
+    let refused = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        starts.push(Date.now());
+        if (url.endsWith("esearch.fcgi")) {
+          if (!refused) {
+            refused = true;
+            return new Response("Too Many Requests", { status: 429 });
+          }
+          return Response.json({ esearchresult: { idlist: ["33773207"] } });
+        }
+        return new Response(MEDLINE);
+      }),
+    );
+    // 601 trials: three searches, then the fetch. Unpaced, that's four requests at once.
+    const ncts = ["NCT04068246", ...Array.from({ length: 600 }, (_, i) => `NCT8${String(i).padStart(7, "0")}`)];
+    const found = await findPapersByNct(ncts);
+    expect(found.get("NCT04068246")).toHaveLength(1);
+    expect(starts).toHaveLength(5); // 3 searches + 1 retry + 1 fetch
+    for (let i = 3; i < starts.length; i++) expect(starts[i] - starts[i - 3]).toBeGreaterThanOrEqual(1_000);
+  }, 10_000);
+
   it("makes no request for an empty list", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
