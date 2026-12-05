@@ -1,4 +1,4 @@
-import type { ApprovedIndication, BatchDrugInfo, DrugIdentity } from "../types";
+import type { ApprovedIndication, BatchDrugInfo, DrugIdentity, TargetDrug, TargetMatch } from "../types";
 import { chunks, dedupeBy, titleCase } from "./chembl";
 import { postJson, UpstreamError } from "./http";
 
@@ -221,4 +221,141 @@ export async function resolveDrugsBatch(names: string[]): Promise<Map<string, Ba
     });
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Targets: the drugs that act on a gene or protein.
+
+/** Large targets (EGFR has 80) are capped so the registry query stays a sensible size. */
+export const MAX_TARGET_DRUGS = 100;
+
+export interface TargetHit {
+  id: string;
+  symbol: string;
+  name: string;
+  /** Search relevance (search results only). */
+  score?: number;
+}
+
+/** Targets Open Targets' search ranks for the text, best first. Loose: callers filter. */
+export async function searchTargets(q: string, size = 6): Promise<TargetHit[]> {
+  const { search } = await gql<any>(
+    `query($q:String!,$n:Int!){ search(queryString:$q, entityNames:["target"], page:{index:0,size:$n}){ hits { id name description score } } }`,
+    { q, n: size },
+  );
+  return (search?.hits ?? []).map((h: any) => ({ id: h.id, symbol: h.name, name: h.description ?? "", score: h.score ?? 0 }));
+}
+
+const TARGET_LABELS = "id approvedSymbol approvedName symbolSynonyms { label } nameSynonyms { label }";
+
+/**
+ * Which target does the text name? The approved symbol or name, or else a synonym ("HER1" is
+ * EGFR) when exactly one candidate has it. No fuzzy fallback: a near miss returns candidates
+ * for the user to pick from, rather than another target's drugs.
+ */
+async function chooseTarget(q: string): Promise<{ id: string | null; candidates: TargetHit[] }> {
+  const want = drugKey(q);
+  const found = await gql<any>(
+    `query($q:String!){
+      search(queryString:$q, entityNames:["target"], page:{index:0,size:10}){ hits { id name description } }
+      mapIds(queryTerms:[$q], entityNames:["target"]){ mappings { hits { id name } } }
+    }`,
+    { q },
+  );
+  const hits: TargetHit[] = (found.search?.hits ?? []).map((h: any) => ({ id: h.id, symbol: h.name, name: h.description ?? "" }));
+  const mapped: string[] = (found.mapIds?.mappings ?? []).flatMap((m: any) => (m.hits ?? []).map((h: any) => h.id as string));
+  const candidates = hits.slice(0, 5);
+
+  const bySymbol = hits.find((h) => drugKey(h.symbol) === want);
+  if (bySymbol) return { id: bySymbol.id, candidates };
+
+  const ids = [...new Set([...hits.map((h) => h.id), ...mapped])];
+  if (ids.length === 0) return { id: null, candidates };
+  const { targets } = await gql<{ targets: any[] }>(`query($ids:[String!]!){ targets(ensemblIds:$ids){ ${TARGET_LABELS} } }`, { ids });
+  const exact = targets.find((t) => drugKey(t.approvedSymbol ?? "") === want || drugKey(t.approvedName ?? "") === want);
+  if (exact) return { id: exact.id, candidates };
+  const bySynonym = targets.filter((t) => [...(t.symbolSynonyms ?? []), ...(t.nameSynonyms ?? [])].some((s: any) => drugKey(s.label ?? "") === want));
+  if (bySynonym.length === 1) return { id: bySynonym[0].id, candidates };
+  return { id: null, candidates };
+}
+
+/** Salt and hydrate words that are not part of a drug's searchable name. */
+const FORM_SUFFIX = /\s+(anhydrous|free (base|acid)|(mono|di|tri|sesqui|hemi)?hydrate)$/i;
+
+/** The name to search the registry with: lower case, form words dropped ("dacomitinib anhydrous" → "dacomitinib"). */
+export const registryName = (name: string) => name.toLowerCase().replace(FORM_SUFFIX, "").trim();
+
+/**
+ * The drugs Open Targets lists as acting on a target ("drugs and clinical candidates"), each as
+ * its parent molecule with salts merged in, plus synonyms and approvals for judging their trials.
+ */
+export async function resolveTarget(query: string): Promise<TargetMatch> {
+  const q = query.trim();
+  const { id, candidates } = await chooseTarget(q);
+  if (!id) return { target: null, candidates: candidates.map(({ symbol, name }) => ({ symbol, name })) };
+
+  const MOA = "mechanismsOfAction { rows { mechanismOfAction actionType targets { id } } }";
+  const { target } = await gql<any>(
+    `query($id:String!){ target(ensemblId:$id){ id approvedSymbol approvedName
+      drugAndClinicalCandidates { rows { drug {
+        ${DRUG} ${MOA} childMolecules { ${DRUG} }
+        parentMolecule { ${DRUG} ${MOA} childMolecules { ${DRUG} } }
+      } } }
+    } }`,
+    { id },
+  );
+  if (!target) return { target: null, candidates: [] };
+
+  // 1. Parent molecules: a salt listed on its own counts for its parent.
+  const roots = new Map<string, any>();
+  for (const row of target.drugAndClinicalCandidates?.rows ?? []) {
+    const d = row?.drug;
+    if (!d) continue;
+    const root = d.parentMolecule ?? d;
+    if (!roots.has(root.id)) roots.set(root.id, root);
+  }
+  // 2. Salts kept as separate, unlinked records ("INCLISIRAN SODIUM" next to "INCLISIRAN") join their base.
+  const groups = new Map<string, any[]>();
+  const byName = new Map([...roots.values()].map((r) => [String(r.name ?? "").toLowerCase(), r]));
+  for (const r of roots.values()) {
+    const name = String(r.name ?? "").toLowerCase();
+    const base = [...byName.keys()].find((n) => n !== name && name.startsWith(`${n} `));
+    const into = base ? byName.get(base)! : r;
+    groups.set(into.id, [...(groups.get(into.id) ?? []), ...family(r)]);
+  }
+
+  const diseases = await describeDiseases(approvedDiseaseIds([...groups.values()].flat()));
+  const drugs: TargetDrug[] = [...groups.entries()].map(([rootId, molecules]) => {
+    const root = roots.get(rootId);
+    const phases = molecules.map((m) => phaseOf(m.maximumClinicalStage)).filter((x): x is number => x !== null);
+    const moa = (root.mechanismsOfAction?.rows ?? []).find((m: any) => (m.targets ?? []).some((t: any) => t.id === target.id));
+    const synonyms = new Set<string>();
+    for (const m of molecules) {
+      if (m.name) synonyms.add(titleCase(m.name));
+      for (const l of labelsOf(m)) synonyms.add(l);
+    }
+    return {
+      chemblId: root.id,
+      name: titleCase(root.name ?? root.id),
+      maxPhase: phases.length ? Math.max(...phases) : null,
+      action: moa?.actionType ? String(moa.actionType).toLowerCase().replace(/\brnai\b/, "RNAi") : null,
+      mechanism: moa?.mechanismOfAction ?? null,
+      synonyms: [...synonyms].sort((a, b) => a.localeCompare(b)),
+      approved: pick(approvedDiseaseIds(molecules), diseases),
+    };
+  });
+  drugs.sort((a, b) => (b.maxPhase ?? 0) - (a.maxPhase ?? 0) || a.name.localeCompare(b.name));
+
+  return {
+    target: {
+      query: q,
+      source: "Open Targets",
+      id: target.id,
+      symbol: target.approvedSymbol,
+      name: target.approvedName,
+      drugs: drugs.slice(0, MAX_TARGET_DRUGS),
+      totalDrugs: drugs.length,
+    },
+    candidates: [],
+  };
 }

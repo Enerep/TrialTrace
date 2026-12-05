@@ -1,5 +1,5 @@
 import { cacheLife } from "next/cache";
-import type { BatchDrugInfo, DrugIdentity, DrugSource, Publication } from "../types";
+import type { BatchDrugInfo, DrugIdentity, DrugSource, Publication, TargetMatch } from "../types";
 import * as chembl from "./chembl";
 import * as openTargets from "./opentargets";
 import { findPapersByNct } from "./pubmed";
@@ -75,6 +75,23 @@ async function papersEntry(ncts: string[]): Promise<Outcome<[string, Publication
 
 export async function findPapersCached(ncts: string[]): Promise<Map<string, Publication[]>> {
   return new Map(unwrap(await papersEntry([...new Set(ncts)].sort())));
+}
+
+/** A target and its drugs. There is no backup source: ChEMBL's API has the same data, more slowly. */
+async function targetEntry(key: string): Promise<Outcome<TargetMatch>> {
+  "use cache: remote";
+  cacheLife("days");
+  try {
+    return { ok: true, value: await openTargets.resolveTarget(key) };
+  } catch (e) {
+    cacheLife("seconds");
+    return { ok: false, error: message(e) };
+  }
+}
+
+/** `key` should be the normalised (trimmed, lower-case) target query. */
+export async function resolveTargetCached(key: string): Promise<TargetMatch> {
+  return unwrap(await targetEntry(key));
 }
 
 /** `key` should be the normalised (trimmed, lower-case) drug query, so "Metformin" and "metformin" share an entry. */

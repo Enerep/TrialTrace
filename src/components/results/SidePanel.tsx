@@ -1,15 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowUpRight, EyeOff, FlaskConical, Receipt } from "lucide-react";
+import { ArrowUpRight, Crosshair, EyeOff, FlaskConical, Receipt } from "lucide-react";
 import type { Dossier } from "@/lib/types";
-import { chemblUrl, openTargetsDrugUrl } from "@/lib/links";
+import { chemblUrl, openTargetsDrugUrl, openTargetsTargetUrl } from "@/lib/links";
 import { fmt } from "../tokens";
 
 export function SidePanel({ dossier: d }: { dossier: Dossier }) {
   return (
     <aside className="space-y-4">
       {d.drug && <DrugCard dossier={d} />}
+      {d.target && <TargetCard dossier={d} />}
       <CoverageReceipt dossier={d} />
       <BlindSpots dossier={d} />
     </aside>
@@ -89,6 +90,50 @@ function DrugCard({ dossier: d }: { dossier: Dossier }) {
         {showSyn ? "Hide" : "Show"} {fmt(drug.synonyms.length)} names matched in trial records
       </button>
       {showSyn && <p className="mt-2 max-h-40 overflow-auto text-xs leading-relaxed text-ink-2">{drug.synonyms.join(" · ")}</p>}
+    </Card>
+  );
+}
+
+/** The target and every drug searched for it, with how many counted trials tested each. */
+function TargetCard({ dossier: d }: { dossier: Dossier }) {
+  const target = d.target!;
+  const [all, setAll] = useState(false);
+  const tested = new Map<string, number>();
+  for (const t of d.trials) for (const x of t.drugs) if (x.role === "investigational") tested.set(x.key, (tested.get(x.key) ?? 0) + 1);
+  const shown = all ? target.drugs : target.drugs.slice(0, 8);
+  return (
+    <Card icon={<Crosshair size={15} className="text-muted" />} title={`Target: ${target.symbol}`}>
+      <p className="text-sm text-ink-2">{target.name}</p>
+      <a
+        href={openTargetsTargetUrl(target.id)}
+        target="_blank"
+        rel="noreferrer"
+        className="mt-1 inline-flex items-center gap-0.5 font-mono text-xs text-muted underline decoration-line-2 underline-offset-2 hover:text-accent"
+      >
+        {target.id} <ArrowUpRight size={11} />
+      </a>
+      <div className="mb-1.5 mt-4 text-xs text-muted">
+        {fmt(target.drugs.length)} drugs acting on it ({target.source}), with trials where each is the tested drug
+      </div>
+      <ul className="space-y-1 text-sm">
+        {shown.map((x) => (
+          <li key={x.chemblId} className="flex items-baseline gap-2">
+            <a href={chemblUrl(x.chemblId)} target="_blank" rel="noreferrer" className="truncate hover:text-accent" title={x.mechanism ?? undefined}>
+              {x.name}
+            </a>
+            <span className="shrink-0 text-xs text-muted">
+              {x.maxPhase === 4 ? "approved" : x.maxPhase != null ? `phase ${x.maxPhase}` : "phase ?"}
+              {x.action ? ` · ${x.action}` : ""}
+            </span>
+            <span className="tabular ml-auto shrink-0 text-xs text-ink-2">{fmt(tested.get(x.chemblId) ?? 0)}</span>
+          </li>
+        ))}
+      </ul>
+      {target.drugs.length > shown.length || all ? (
+        <button onClick={() => setAll((a) => !a)} className="mt-3 text-xs text-muted underline decoration-line-2 underline-offset-2 hover:text-ink">
+          {all ? "Show fewer" : `Show all ${fmt(target.drugs.length)}`}
+        </button>
+      ) : null}
     </Card>
   );
 }

@@ -11,10 +11,10 @@ export interface Step {
 export type DossierState =
   | { status: "loading"; steps: Step[] }
   | { status: "done"; steps: Step[]; dossier: Dossier }
-  | { status: "error"; steps: Step[]; message: string };
+  | { status: "error"; steps: Step[]; message: string; retryable: boolean; candidates: { symbol: string; name: string }[] };
 
 /** Streams /api/dossier (NDJSON) and exposes live progress, then the dossier (a preview, replaced by the final one). */
-export function useDossier(drug: string | null, condition: string | null): DossierState {
+export function useDossier({ drug, target, condition }: { drug: string | null; target: string | null; condition: string | null }): DossierState {
   const [state, setState] = useState<DossierState>({ status: "loading", steps: [] });
 
   useEffect(() => {
@@ -26,6 +26,7 @@ export function useDossier(drug: string | null, condition: string | null): Dossi
       try {
         const p = new URLSearchParams();
         if (drug) p.set("drug", drug);
+        if (target) p.set("target", target);
         if (condition) p.set("condition", condition);
         const res = await fetch(`/api/dossier?${p}`, { signal: ctrl.signal });
         if (!res.ok || !res.body) throw new Error(`Server responded ${res.status}`);
@@ -53,17 +54,17 @@ export function useDossier(drug: string | null, condition: string | null): Dossi
               shown = true;
               setState({ status: "done", steps: [...steps], dossier: ev.dossier });
             } else {
-              setState({ status: "error", steps: [...steps], message: ev.message });
+              setState({ status: "error", steps: [...steps], message: ev.message, retryable: ev.retryable, candidates: ev.candidates ?? [] });
             }
           }
         }
       } catch (e) {
         if ((e as Error).name === "AbortError") return;
-        setState({ status: "error", steps: [...steps], message: (e as Error).message });
+        setState({ status: "error", steps: [...steps], message: (e as Error).message, retryable: true, candidates: [] });
       }
     })();
     return () => ctrl.abort();
-  }, [drug, condition]);
+  }, [drug, target, condition]);
 
   return state;
 }

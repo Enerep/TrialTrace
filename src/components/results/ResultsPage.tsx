@@ -2,81 +2,110 @@
 
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { AlertTriangle, Check, Loader2, RotateCcw } from "lucide-react";
+import Link from "next/link";
+import { AlertTriangle, ArrowRight, Check, Loader2, RotateCcw } from "lucide-react";
 import { SiteHeader, LogoMark } from "../Brand";
 import { SearchSentence } from "../SearchSentence";
 import { useDossier, type Step } from "./useDossier";
 import { DossierView } from "./DossierView";
 
 const STEP_LABEL: Record<string, string> = {
-  identity: "Resolving drug identity",
+  identity: "Resolving drug or target",
   registry: "Searching ClinicalTrials.gov",
   classify: "Classifying how each trial ended",
   approvals: "Checking approval status",
   assemble: "Assembling the dossier",
 };
 
+/** What the URL asks for. A target takes the drug's place. */
+export interface Query {
+  drug: string | null;
+  target: string | null;
+  condition: string | null;
+}
+
+const describe = (q: Query) => [q.target ? `${q.target} (target)` : q.drug, q.condition].filter(Boolean).join(" × ");
+
 export function ResultsPage() {
   const sp = useSearchParams();
-  const drug = sp.get("drug")?.trim() || null;
-  const condition = sp.get("condition")?.trim() || null;
-  const key = `${drug ?? ""}|${condition ?? ""}`;
+  const target = sp.get("target")?.trim() || null;
+  const query: Query = { drug: target ? null : sp.get("drug")?.trim() || null, target, condition: sp.get("condition")?.trim() || null };
+  const key = `${query.drug ?? ""}|${query.target ?? ""}|${query.condition ?? ""}`;
+  const subject = describe(query);
 
   useEffect(() => {
-    const subject = [drug, condition].filter(Boolean).join(" × ");
     document.title = subject ? `${subject} · TrialTrace` : "Search · TrialTrace";
-  }, [drug, condition]);
+  }, [subject]);
 
   return (
     <>
       <SiteHeader>
-        <SearchSentence key={key} size="compact" initialDrug={drug ?? ""} initialCondition={condition ?? ""} />
+        <SearchSentence key={key} size="compact" initialDrug={query.drug ?? ""} initialTarget={query.target ?? ""} initialCondition={query.condition ?? ""} />
       </SiteHeader>
       <main className="flex-1">
-        {drug || condition ? (
-          <Loader key={key} drug={drug} condition={condition} />
+        {subject ? (
+          <Loader key={key} query={query} />
         ) : (
-          <div className="mx-auto max-w-xl px-6 py-24 text-center text-muted">Enter a drug, a disease, or both above.</div>
+          <div className="mx-auto max-w-xl px-6 py-24 text-center text-muted">Enter a drug or target, a disease, or both above.</div>
         )}
       </main>
     </>
   );
 }
 
-function Loader({ drug, condition }: { drug: string | null; condition: string | null }) {
+function Loader({ query }: { query: Query }) {
   const [attempt, setAttempt] = useState(0);
-  return <Run key={attempt} drug={drug} condition={condition} retry={() => setAttempt((a) => a + 1)} />;
+  return <Run key={attempt} query={query} retry={() => setAttempt((a) => a + 1)} />;
 }
 
-function Run({ drug, condition, retry }: { drug: string | null; condition: string | null; retry: () => void }) {
-  const state = useDossier(drug, condition);
+function Run({ query, retry }: { query: Query; retry: () => void }) {
+  const state = useDossier(query);
 
   if (state.status === "done") return <DossierView dossier={state.dossier} />;
 
   if (state.status === "error") {
+    const searchFor = (symbol: string) => `/search?${new URLSearchParams({ target: symbol, ...(query.condition ? { condition: query.condition } : {}) })}`;
     return (
       <div className="mx-auto max-w-xl px-6 py-24">
         <div className="rounded-2xl border border-line bg-card p-8">
-          <AlertTriangle className="mb-3" style={{ color: "var(--v-safety)" }} />
-          <h1 className="font-serif text-3xl">The trail went cold.</h1>
+          <AlertTriangle className="mb-3" style={{ color: state.retryable ? "var(--v-safety)" : "var(--v-null)" }} />
+          <h1 className="font-serif text-3xl">{state.retryable ? "The trail went cold." : "Nothing to trace yet."}</h1>
           <p className="mt-2 text-ink-2">{state.message}</p>
-          <p className="mt-2 text-sm text-muted">Upstream public APIs are sometimes slow or rate-limited. Retrying usually works.</p>
-          <button
-            onClick={retry}
-            className="mt-6 inline-flex items-center gap-2 rounded-full bg-ink px-4 py-2 text-sm font-medium text-paper hover:opacity-90"
-          >
-            <RotateCcw size={15} /> Try again
-          </button>
+          {state.candidates.length > 0 && (
+            <ul className="mt-5 space-y-1.5">
+              {state.candidates.map((c) => (
+                <li key={c.symbol}>
+                  <Link href={searchFor(c.symbol)} className="group flex items-baseline gap-2 rounded-lg border border-line px-3 py-2 hover:border-line-2 hover:bg-paper-2">
+                    <span className="font-medium">{c.symbol}</span>
+                    <span className="min-w-0 truncate text-sm text-muted">{c.name}</span>
+                    <ArrowRight size={14} className="ml-auto shrink-0 self-center text-muted group-hover:text-ink" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          {state.retryable ? (
+            <>
+              <p className="mt-2 text-sm text-muted">Upstream public APIs are sometimes slow or rate-limited. Retrying usually works.</p>
+              <button
+                onClick={retry}
+                className="mt-6 inline-flex items-center gap-2 rounded-full bg-ink px-4 py-2 text-sm font-medium text-paper hover:opacity-90"
+              >
+                <RotateCcw size={15} /> Try again
+              </button>
+            </>
+          ) : (
+            state.candidates.length === 0 && <p className="mt-2 text-sm text-muted">Change the search above.</p>
+          )}
         </div>
       </div>
     );
   }
 
-  return <Loading drug={drug} condition={condition} steps={state.steps} />;
+  return <Loading subject={describe(query)} steps={state.steps} />;
 }
 
-function Loading({ drug, condition, steps }: { drug: string | null; condition: string | null; steps: Step[] }) {
-  const subject = [drug, condition].filter(Boolean).join(" × ");
+function Loading({ subject, steps }: { subject: string; steps: Step[] }) {
   return (
     <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6" aria-live="polite" aria-busy="true">
       <div className="grid gap-10 lg:grid-cols-[1fr_340px]">

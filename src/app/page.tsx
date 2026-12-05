@@ -9,16 +9,17 @@ import { FAMILY_META, VERDICT_META } from "@/lib/classify/verdict";
 import { FAMILY_COLOR } from "@/components/tokens";
 import type { VerdictFamily } from "@/lib/types";
 
-const EXAMPLES: { drug?: string; condition?: string; hint: string }[] = [
+const EXAMPLES: { drug?: string; target?: string; condition?: string; hint: string }[] = [
   { drug: "Hydroxychloroquine", condition: "COVID-19", hint: "a famous rush of trials" },
   { drug: "Metformin", hint: "every indication it was tried in" },
   { condition: "Amyotrophic Lateral Sclerosis", hint: "every drug tried for ALS" },
   { drug: "Simvastatin", condition: "Multiple Sclerosis", hint: "statins beyond cholesterol" },
   { drug: "Lithium", condition: "Amyotrophic Lateral Sclerosis", hint: "a classic repurposing story" },
   { drug: "Ivermectin", condition: "COVID-19", hint: "how did these end?" },
+  { target: "GLP1R", condition: "Alzheimer Disease", hint: "every GLP-1 drug, beyond diabetes" },
 ];
 
-const href = (e: { drug?: string; condition?: string }) => `/search?${new URLSearchParams(Object.entries(e).filter(([k, v]) => k !== "hint" && v) as [string, string][])}`;
+const href = (e: { drug?: string; target?: string; condition?: string }) => `/search?${new URLSearchParams(Object.entries(e).filter(([k, v]) => k !== "hint" && v) as [string, string][])}`;
 
 // Real "why stopped" texts from ClinicalTrials.gov, classified live by the same code the app uses.
 const DEMO_REASONS = [
@@ -51,7 +52,7 @@ export default function Home() {
                     href={href(e)}
                     className="group inline-flex items-center gap-2 rounded-full border border-line bg-card px-3.5 py-1.5 text-sm transition hover:-translate-y-0.5 hover:border-line-2 hover:shadow-md"
                   >
-                    <span className="font-medium">{[e.drug, e.condition].filter(Boolean).join(" × ")}</span>
+                    <span className="font-medium">{[e.drug ?? (e.target && `${e.target} (target)`), e.condition].filter(Boolean).join(" × ")}</span>
                     <span className="hidden text-muted sm:inline">{e.hint}</span>
                     <ArrowUpRight size={14} className="text-muted transition group-hover:text-ink" />
                   </Link>

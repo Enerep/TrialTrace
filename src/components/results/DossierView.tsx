@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AssessedTrial, Dossier, DrugRole, Verdict } from "@/lib/types";
-import { buildGroups, countedTrials, headline, type Group } from "@/lib/analyze";
+import { buildGroups, countedTrials, groupsByDrug, headline, type Group } from "@/lib/analyze";
 import { Hero } from "./Hero";
 import { SidePanel } from "./SidePanel";
 import { Landscape } from "./Landscape";
@@ -62,7 +62,7 @@ export function DossierView({ dossier: d }: { dossier: Dossier }) {
                   className={`relative px-3 py-3 text-sm font-medium transition ${tab === t ? "text-ink" : "text-muted hover:text-ink"}`}
                   aria-current={tab === t}
                 >
-                  {t === "landscape" ? (d.mode === "condition" ? `Drugs tried (${fmt(groups.length)})` : `Indications (${fmt(groups.length)})`) : t === "timeline" ? "Timeline" : `Trials (${fmt(listTrials.length)})`}
+                  {t === "landscape" ? (groupsByDrug(d) ? `Drugs tried (${fmt(groups.length)})` : `Indications (${fmt(groups.length)})`) : t === "timeline" ? "Timeline" : `Trials (${fmt(listTrials.length)})`}
                   {tab === t && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-ink" />}
                 </button>
               ))}
