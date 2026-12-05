@@ -1,5 +1,5 @@
 import type { AssessedTrial, Dossier, DrugRole } from "./types";
-import { buildGroups, countVerdicts, countedTrials, headline, phaseLabel } from "./analyze";
+import { buildGroups, countVerdicts, countedTrials, groupsByDrug, headline, phaseLabel } from "./analyze";
 import { VERDICT_META, VERDICT_ORDER } from "./classify/verdict";
 import { REASON_LABEL } from "./classify/stopReasons";
 import { ctgovStudyUrl, pubmedUrl } from "./links";
@@ -8,7 +8,7 @@ const PUB_SOURCE = { RESULT: "results, linked by the sponsor", DERIVED: "auto-li
 
 /** Pure exporters: the same dossier always produces the same files. */
 
-const subject = (d: Dossier) => [d.drug?.name ?? d.query.drug, d.query.condition].filter(Boolean).join(" × ");
+const subject = (d: Dossier) => [d.target ? `${d.target.symbol} (target)` : (d.drug?.name ?? d.query.drug), d.query.condition].filter(Boolean).join(" × ");
 export const exportBaseName = (d: Dossier) =>
   `trialtrace_${subject(d)
     .toLowerCase()
@@ -17,6 +17,10 @@ export const exportBaseName = (d: Dossier) =>
 
 const mdEscape = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
 const years = (t: AssessedTrial) => [t.startDate?.slice(0, 4), (t.completionDate ?? t.primaryCompletionDate)?.slice(0, 4)].filter(Boolean).join("–");
+
+/** Drug searches whose "drug" is really a target. */
+export const targetHintText = (d: Dossier) =>
+  `“${d.query.drug}” is a target (${d.targetHint?.name}), not a drug, so these are trials that mention it by name. A target search covers every drug acting on it.`;
 
 export function toMarkdown(d: Dossier, roles: DrugRole[]): string {
   const h = headline(d, { roles });
@@ -30,9 +34,10 @@ export function toMarkdown(d: Dossier, roles: DrugRole[]): string {
   for (const s of h.sentences) out.push(`> - ${s}`);
   out.push("");
 
-  if (d.warnings.length) {
+  const caveats = [...(d.targetHint ? [targetHintText(d)] : []), ...d.warnings];
+  if (caveats.length) {
     out.push("**Caveats**", "");
-    for (const w of d.warnings) out.push(`- ${w}`);
+    for (const w of caveats) out.push(`- ${w}`);
     out.push("");
   }
 
@@ -48,14 +53,23 @@ export function toMarkdown(d: Dossier, roles: DrugRole[]): string {
     out.push(`- Counted roles: ${roles.join(", ")}`, "");
   }
 
+  if (d.target) {
+    const t = d.target;
+    out.push(`## Target: ${t.symbol}`, "");
+    out.push(`- ${t.name} (Ensembl ${t.id}, ${t.source})`);
+    out.push(`- Drugs searched (${t.drugs.length}${t.totalDrugs > t.drugs.length ? ` of ${t.totalDrugs}` : ""}): ${t.drugs.map((x) => `${x.name} (${x.chemblId}, ${x.maxPhase === 4 ? "approved" : x.maxPhase != null ? `phase ${x.maxPhase}` : "phase unknown"}${x.action ? `, ${x.action}` : ""})`).join("; ")}`);
+    out.push(`- Counted roles: ${groupsByDrug(d) ? "investigational" : roles.join(", ")}`, "");
+  }
+
   if (d.mode !== "pair") {
+    const byDrug = groupsByDrug(d);
     const groups = buildGroups(d, trials).slice(0, 60);
-    out.push(`## ${d.mode === "condition" ? "Drugs tried" : "Indications tried"} (top ${groups.length})`, "");
-    out.push(`| ${d.mode === "condition" ? "Drug" : "Condition"} | Approval | Trials | Evidence against | Never answered | Years |`, "|---|---|---:|---:|---:|---|");
+    out.push(`## ${byDrug ? "Drugs tried" : "Indications tried"} (top ${groups.length})`, "");
+    out.push(`| ${byDrug ? "Drug" : "Condition"} | Approval | Trials | Evidence against | Never answered | Years |`, "|---|---|---:|---:|---:|---|");
     for (const g of groups) {
       const neg = g.counts.safety_stop + g.counts.efficacy_stop + g.counts.null_result + g.counts.superseded;
       const open = g.counts.not_tested;
-      const appr = g.approval === "exact" ? "approved" : g.approval === "narrower" ? "subtype of approved" : g.approval === "none" ? (d.mode === "condition" && !g.approvedAnywhere ? "unapproved drug" : "off-label") : "unknown";
+      const appr = g.approval === "exact" ? "approved" : g.approval === "narrower" ? "subtype of approved" : g.approval === "none" ? (byDrug && !g.approvedAnywhere ? "unapproved drug" : "off-label") : "unknown";
       out.push(`| ${mdEscape(g.label)} | ${appr} | ${g.trials.length} | ${neg} | ${open} | ${g.firstYear ?? ""}–${g.lastYear ?? ""} |`);
     }
     out.push("");
@@ -143,7 +157,7 @@ export function toCsv(d: Dossier): string {
       t.conditions.join(";"),
       t.conditionMesh.map((m) => m.term).join(";"),
       t.area,
-      d.mode === "condition" ? "" : t.role,
+      groupsByDrug(d) ? "" : t.role,
       t.approval ?? "",
       t.drugs.map((x) => `${x.label}${x.approval ? `(${x.approval})` : ""}`).join(";"),
       t.coInterventions.join(";"),

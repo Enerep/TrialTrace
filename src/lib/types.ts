@@ -173,7 +173,7 @@ export interface AssessedTrial extends Trial {
   coInterventions: string[];
   /** Therapeutic area derived from MeSH ancestors. */
   area: string;
-  /** Condition mode only: every drug tested in the trial, with its role and approval context. */
+  /** Condition and target searches: the drugs that matter in the trial, with their role and approval context. */
   drugs: TrialDrug[];
 }
 
@@ -205,6 +205,36 @@ export interface DrugIdentity {
   relatedForms: { chemblId: string; name: string }[];
 }
 
+/** A drug that acts on a target, with what's needed to find its trials and judge them. */
+export interface TargetDrug {
+  chemblId: string;
+  name: string;
+  maxPhase: number | null;
+  /** How it acts on the target, e.g. "inhibitor", "agonist". */
+  action: string | null;
+  /** The mechanism as Open Targets words it, e.g. "Subtilisin/kexin type 9 inhibitor". */
+  mechanism: string | null;
+  synonyms: string[];
+  approved: ApprovedIndication[];
+}
+
+/** A gene or protein target and the drugs Open Targets lists as acting on it. */
+export interface TargetIdentity {
+  query: string;
+  source: "Open Targets";
+  /** Ensembl gene id, e.g. ENSG00000169174. */
+  id: string;
+  symbol: string;
+  name: string;
+  /** Parent molecules (salts merged in), furthest phase first. */
+  drugs: TargetDrug[];
+  /** Drugs Open Targets lists, after merging salts, before any cap. */
+  totalDrugs: number;
+}
+
+/** A target search either finds one target or offers the near misses. */
+export type TargetMatch = { target: TargetIdentity; candidates: [] } | { target: null; candidates: { symbol: string; name: string }[] };
+
 /** One drug from a batch lookup (condition mode): enough to say whether a trial is repurposing. */
 export interface BatchDrugInfo {
   chemblId: string;
@@ -224,7 +254,13 @@ export interface Coverage {
   asOf: string;
 }
 
-export type QueryMode = "pair" | "drug" | "condition";
+/**
+ * drug / pair (drug × condition): one drug, its trials grouped by condition.
+ * condition: every drug tried for it, grouped by drug.
+ * target / target_pair (target × condition): every drug acting on a target, treated like a
+ * drug search (grouped by condition) or, with a condition, like a condition search (grouped by drug).
+ */
+export type QueryMode = "pair" | "drug" | "condition" | "target" | "target_pair";
 
 export interface Dossier {
   version: 1;
@@ -233,8 +269,12 @@ export interface Dossier {
   /** ClinicalTrials.gov data version (date the registry snapshot was built), if reported. */
   registryVersion: string | null;
   mode: QueryMode;
-  query: { drug: string | null; condition: string | null };
+  query: { drug: string | null; condition: string | null; target: string | null };
   drug: DrugIdentity | null;
+  /** Target searches: the target and the drugs that were searched. */
+  target: TargetIdentity | null;
+  /** Drug searches: the "drug" is really a target's name, so a target search would answer better. */
+  targetHint: { symbol: string; name: string } | null;
   conditionResolved: MeshTerm | null;
   trials: AssessedTrial[];
   coverage: Coverage[];
@@ -245,4 +285,8 @@ export interface Dossier {
 export type ProgressEvent =
   | { type: "progress"; step: string; detail?: string }
   | { type: "result"; dossier: Dossier }
-  | { type: "error"; message: string };
+  /**
+   * `retryable`: an upstream source failed, so trying again may work. Otherwise the search itself
+   * needs changing; `candidates` are targets the user may have meant.
+   */
+  | { type: "error"; message: string; retryable: boolean; candidates?: { symbol: string; name: string }[] };

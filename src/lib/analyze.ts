@@ -8,8 +8,17 @@ export interface ViewOptions {
 
 export const DEFAULT_VIEW: ViewOptions = { roles: ["investigational"] };
 
+/** Condition searches, and target searches within a condition, compare drugs; the rest compare conditions. */
+export const groupsByDrug = (d: Pick<Dossier, "mode">) => d.mode === "condition" || d.mode === "target_pair";
+
+/** What was searched as the drug, for sentences: "Metformin", or "drugs acting on PCSK9". */
+export function subjectName(d: Dossier, capital = false): string {
+  if (d.target) return `${capital ? "Drugs" : "drugs"} acting on ${d.target.symbol}`;
+  return d.drug?.name ?? d.query.drug ?? "";
+}
+
 export function countedTrials(d: Dossier, opts: ViewOptions = DEFAULT_VIEW): AssessedTrial[] {
-  if (d.mode === "condition") return d.trials.filter((t) => t.drugs.some((x) => x.role === "investigational"));
+  if (groupsByDrug(d)) return d.trials.filter((t) => t.drugs.some((x) => x.role === "investigational"));
   return d.trials.filter((t) => opts.roles.includes(t.role));
 }
 
@@ -51,9 +60,9 @@ export interface Group {
   counts: Record<Verdict, number>;
   maxPhase: number;
   participants: number;
-  /** drug mode: relation to the drug's approved indications. condition mode: relation to this condition. */
+  /** By condition: relation to the drug's approved indications. By drug: relation of the drug to this condition. */
   approval: ApprovalRelation | null;
-  /** condition mode: is the drug approved for anything (i.e. would this be repurposing)? */
+  /** By drug: is the drug approved for anything (i.e. would this be repurposing)? */
   approvedAnywhere: boolean | null;
   firstYear: number | null;
   lastYear: number | null;
@@ -84,7 +93,7 @@ export function buildGroups(d: Dossier, trials: AssessedTrial[]): Group[] {
   };
 
   for (const t of trials) {
-    if (d.mode === "condition") {
+    if (groupsByDrug(d)) {
       for (const x of t.drugs) if (x.role === "investigational") add(x.key, x.label, t, x.approval, x.approvedAnywhere);
     } else {
       const m = t.conditionMesh[0];
@@ -117,22 +126,24 @@ export function headline(d: Dossier, opts: ViewOptions = DEFAULT_VIEW): Headline
   const counted = countedTrials(d, opts);
   const excluded = d.trials.length - counted.length;
   const c = countVerdicts(counted);
-  const drug = d.drug?.name ?? d.query.drug ?? "";
+  const drug = subjectName(d);
+  const Drug = subjectName(d, true);
   const cond = d.query.condition ?? "";
+  const isTarget = d.mode === "target" || d.mode === "target_pair";
 
   if (counted.length === 0) {
     if (d.trials.length > 0 && d.mode !== "condition") {
       return {
         answer: "not_as_test",
-        title: `${drug} shows up in ${plural(d.trials.length, "trial")}${cond ? ` for ${cond}` : ""}, but never as the drug being tested.`,
-        sentences: [`In these trials it is background therapy, an active comparator, or only mentioned. Use the role filter to inspect them.`],
+        title: `${Drug} ${isTarget ? "show" : "shows"} up in ${plural(d.trials.length, "trial")}${cond ? ` for ${cond}` : ""}, but never as the drug being tested.`,
+        sentences: [`In these trials ${isTarget ? "they are" : "it is"} background therapy, an active comparator, or only mentioned. ${groupsByDrug(d) ? "Open the trial list to inspect them." : "Use the role filter to inspect them."}`],
         counted: 0,
         excluded,
       };
     }
     return {
       answer: "no",
-      title: d.mode === "pair" ? `No registered interventional trials of ${drug} in ${cond} found.` : `No registered interventional trials found.`,
+      title: d.mode === "pair" || d.mode === "target_pair" ? `No registered interventional trials of ${drug} in ${cond} found.` : d.mode === "target" ? `No registered interventional trials of ${drug} found.` : `No registered interventional trials found.`,
       sentences: ["Not found here doesn't mean never tried. Check the blind spots below before concluding this is untested."],
       counted: 0,
       excluded,
@@ -173,7 +184,24 @@ export function headline(d: Dossier, opts: ViewOptions = DEFAULT_VIEW): Headline
   sentences.push(`Furthest stage reached: ${phaseName(maxPhase)}${people ? ` · ${people.toLocaleString("en-US")} participants actually enrolled` : ""}.`);
 
   let title: string;
-  if (d.mode === "pair") {
+  if (d.mode === "target_pair") {
+    const groups = buildGroups(d, counted);
+    title = `Yes. ${Drug} have been tested in ${cond} in ${plural(counted.length, "registered trial")}.`;
+    sentences.unshift(`Drugs tested: ${drugList(groups)}.`);
+    const approved = groups.filter((g) => g.approval === "exact" || g.approval === "narrower");
+    const repurposed = groups.filter((g) => g.approvedAnywhere && g.approval === "none");
+    if (repurposed.length) sentences.splice(1, 0, `${plural(repurposed.length, "is an approved drug", "are approved drugs")} for other conditions. Those trials are repurposing attempts.`);
+    else if (approved.length === groups.length) sentences.splice(1, 0, `Note: ${cond} is an approved indication (or a subtype of one) for every drug here, so this isn't repurposing.`);
+  } else if (d.mode === "target") {
+    const groups = buildGroups(d, counted);
+    title = `${Drug} have been tested in ${plural(counted.length, "trial")} across ${plural(groups.length, "condition")}.`;
+    const byDrug = drugCounts(counted);
+    const listed = d.target?.drugs.length ?? 0;
+    const off = groups.filter((g) => g.approval === "none");
+    const offTrials = counted.filter((t) => t.approval === "none").length;
+    if (off.length) sentences.unshift(`${plural(off.length, "condition")} (${plural(offTrials, "trial")}) are unrelated to the approved indications of the drug being tested. Those are the repurposing attempts.`);
+    sentences.unshift(`${byDrug.length} of the ${plural(listed, "drug")} Open Targets lists for ${d.target?.symbol} ${byDrug.length === 1 ? "was" : "were"} the tested drug: ${drugList(byDrug)}.`);
+  } else if (d.mode === "pair") {
     title = `Yes. ${drug} has been tested in ${cond} in ${plural(counted.length, "registered trial")}.`;
     const exact = counted.filter((t) => t.approval === "exact").length;
     const narrower = counted.filter((t) => t.approval === "narrower").length;
@@ -198,6 +226,27 @@ export function headline(d: Dossier, opts: ViewOptions = DEFAULT_VIEW): Headline
   }
 
   return { answer: "yes", title, sentences, counted: counted.length, excluded };
+}
+
+/** Tested-drug trial counts, most first: for listing which drugs acting on a target were tried. */
+function drugCounts(trials: AssessedTrial[]): { label: string; trials: AssessedTrial[] }[] {
+  const by = new Map<string, { label: string; trials: AssessedTrial[] }>();
+  for (const t of trials) {
+    for (const x of t.drugs) {
+      if (x.role !== "investigational") continue;
+      const g = by.get(x.key) ?? { label: x.label, trials: [] };
+      g.trials.push(t);
+      by.set(x.key, g);
+    }
+  }
+  return [...by.values()].sort((a, b) => b.trials.length - a.trials.length || a.label.localeCompare(b.label));
+}
+
+/** "Evolocumab (120), Alirocumab (80) and 3 more" */
+function drugList(groups: { label: string; trials: AssessedTrial[] }[], max = 5): string {
+  const shown = groups.slice(0, max).map((g) => `${g.label} (${g.trials.length.toLocaleString("en-US")})`);
+  const rest = groups.length - shown.length;
+  return rest > 0 ? `${shown.join(", ")} and ${rest} more` : listJoin(shown);
 }
 
 export function trialYearSpan(t: AssessedTrial): [number, number] | null {

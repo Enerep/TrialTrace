@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { drugKey, phaseOf, resolveDrug, resolveDrugsBatch } from "./opentargets";
+import { drugKey, phaseOf, registryName, resolveDrug, resolveDrugsBatch, resolveTarget } from "./opentargets";
 import { UpstreamError } from "./http";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -141,4 +141,97 @@ describe("helpers", () => {
   it("compares drug names without case or punctuation", () => {
     expect(drugKey("Co-trimoxazole")).toBe(drugKey("CO TRIMOXAZOLE"));
   });
+});
+
+describe("resolveTarget", () => {
+  const PCSK9 = "ENSG00000169174";
+  const drug = (id: string, name: string, stage: string, extra: any = {}) => ({
+    id,
+    name,
+    maximumClinicalStage: stage,
+    synonyms: [],
+    tradeNames: [],
+    indications: rows(),
+    childMolecules: [],
+    parentMolecule: null,
+    mechanismsOfAction: { rows: [{ mechanismOfAction: "Subtilisin/kexin type 9 inhibitor", actionType: "INHIBITOR", targets: [{ id: PCSK9 }] }] },
+    ...extra,
+  });
+
+  it("finds the target by symbol and lists its drugs as parent molecules, salts merged, furthest phase first", async () => {
+    stubApi((q, v) => {
+      if (q.includes("search(")) return { data: { search: { hits: [{ id: PCSK9, name: "PCSK9", description: "proprotein convertase subtilisin/kexin type 9" }] }, mapIds: { mappings: [] } } };
+      if (q.includes("diseases(")) {
+        expect(v.ids).toEqual(["EFO_HC"]);
+        return { data: { diseases: [{ id: "EFO_HC", name: "hypercholesterolemia", dbXRefs: ["MESH:D006937"], synonyms: [] }] } };
+      }
+      expect(v.id).toBe(PCSK9);
+      const evolocumab = drug("CHEMBL3833373", "EVOLOCUMAB", "APPROVAL", { synonyms: [{ label: "Repatha", source: "ChEMBL" }, { label: "AMG-145", source: "ChEMBL" }], indications: rows(["APPROVAL", "EFO_HC"]) });
+      const inclisiran = drug("CHEMBL3989974", "INCLISIRAN", "APPROVAL");
+      return {
+        data: {
+          target: {
+            id: PCSK9,
+            approvedSymbol: "PCSK9",
+            approvedName: "proprotein convertase subtilisin/kexin type 9",
+            drugAndClinicalCandidates: {
+              rows: [
+                { drug: drug("CHEMBL3137352", "RALPANCIZUMAB", "PHASE_1") },
+                { drug: inclisiran },
+                // A salt with no parent link, named after its base: merged into it.
+                { drug: drug("CHEMBL4594339", "INCLISIRAN SODIUM", "APPROVAL", { synonyms: [{ label: "Leqvio", source: "ChEMBL" }] }) },
+                // A salt with a parent link: counted as the parent.
+                { drug: drug("CHEMBL9", "EVOLOCUMAB SALT", "APPROVAL", { parentMolecule: evolocumab }) },
+                { drug: evolocumab },
+              ],
+            },
+          },
+        },
+      };
+    });
+
+    const { target } = await resolveTarget("pcsk9");
+    expect(target!.symbol).toBe("PCSK9");
+    expect(target!.drugs.map((d) => d.name)).toEqual(["Evolocumab", "Inclisiran", "Ralpancizumab"]);
+    expect(target!.totalDrugs).toBe(3);
+    const [evo, incl, ralp] = target!.drugs;
+    expect(evo).toMatchObject({ chemblId: "CHEMBL3833373", maxPhase: 4, action: "inhibitor", mechanism: "Subtilisin/kexin type 9 inhibitor" });
+    expect(evo.synonyms).toEqual(["AMG-145", "Evolocumab", "Repatha"]);
+    expect(evo.approved.map((a) => a.mesh)).toEqual([["D006937"]]);
+    expect(incl.synonyms).toEqual(["Inclisiran", "Inclisiran Sodium", "Leqvio"]);
+    expect(ralp.maxPhase).toBe(1);
+  });
+
+  it("accepts a synonym only when one target has it, and otherwise offers the candidates", async () => {
+    const ampk = [
+      { id: "E1", name: "PRKAA1", description: "protein kinase AMP-activated catalytic subunit alpha 1" },
+      { id: "E2", name: "PRKAB1", description: "protein kinase AMP-activated non-catalytic subunit beta 1" },
+    ];
+    stubApi((q) => {
+      if (q.includes("search(")) return { data: { search: { hits: ampk }, mapIds: { mappings: [{ hits: [{ id: "E1" }, { id: "E2" }] }] } } };
+      if (q.includes("targets(")) {
+        return {
+          data: {
+            targets: [
+              { id: "E1", approvedSymbol: "PRKAA1", approvedName: "x", symbolSynonyms: [{ label: "AMPK" }], nameSynonyms: [] },
+              { id: "E2", approvedSymbol: "PRKAB1", approvedName: "y", symbolSynonyms: [{ label: "AMPK" }], nameSynonyms: [] },
+            ],
+          },
+        };
+      }
+      throw new Error("should not fetch drugs for an ambiguous name");
+    });
+    const res = await resolveTarget("AMPK");
+    expect(res.target).toBeNull();
+    expect(res.candidates.map((c) => c.symbol)).toEqual(["PRKAA1", "PRKAB1"]);
+  });
+});
+
+describe("registryName", () => {
+  it.each([
+    ["DACOMITINIB ANHYDROUS", "dacomitinib"],
+    ["AV-412 FREE BASE", "av-412"],
+    ["Evolocumab", "evolocumab"],
+    ["CETUXIMAB SAROTALOCAN", "cetuximab sarotalocan"],
+  ])("%s → %s", (name, expected) => expect(registryName(name)).toBe(expected));
 });
