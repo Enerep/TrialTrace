@@ -4,6 +4,7 @@ import { VerdictChip } from "@/components/VerdictBar";
 import { CLASSIFIER_VERSION, REASON_LABEL, REASON_PRECEDENCE, NON_SCIENTIFIC } from "@/lib/classify/stopReasons";
 import { VERDICT_META, VERDICT_ORDER } from "@/lib/classify/verdict";
 import { LIMITS } from "@/lib/dossier";
+import { MAX_TARGET_DRUGS } from "@/lib/sources/opentargets";
 import evaluation from "@/lib/classify/stopReasons.eval.json";
 
 export const metadata: Metadata = {
@@ -46,8 +47,15 @@ export default function Methodology() {
           <p>
             Trials come live from the <A href="https://clinicaltrials.gov/data-api/api">ClinicalTrials.gov API v2</A>. The search covers interventional studies only, using the
             registry&rsquo;s own synonym expansion for drug and condition terms (so a brand name like “Glucophage” also finds metformin trials). Up to {LIMITS.drug.toLocaleString("en-US")}{" "}
-            trials are analysed per drug or disease search and {LIMITS.pair.toLocaleString("en-US")} per drug × disease search. If more exist, the dossier says so. Every dossier records the
-            registry&rsquo;s data timestamp.
+            trials are analysed per drug, target or disease search and {LIMITS.pair.toLocaleString("en-US")} per drug × disease or target × disease search. If more exist, the dossier
+            says so. Every dossier records the registry&rsquo;s data timestamp.
+          </p>
+          <p>
+            <b>Searching by target.</b> A target search (a gene or protein, such as PCSK9) starts from the drugs Open Targets lists as acting on it, its “drugs and clinical
+            candidates”. Salts count as their parent drug, and up to {MAX_TARGET_DRUGS} drugs are kept, furthest-developed first. The registry is searched for any of their names, and each
+            trial is then judged for every one of those drugs it names, exactly as in a drug search. A target alone is laid out like a drug search, by condition; a target with a disease
+            is laid out like a disease search, by drug. Two cautions: a drug that acts on several targets is listed under each of them (brigatinib, an ALK inhibitor, also appears
+            under EGFR), so some of its trials are about another target; and a trial that names a drug only by a development code Open Targets doesn&rsquo;t list is missed.
           </p>
         </Section>
 
@@ -100,6 +108,10 @@ export default function Methodology() {
           <p>
             The comparison uses the lineage of the <em>specific</em> condition (the one searched for, or the trial&rsquo;s first-listed condition), so a trial of ALS with frontotemporal
             dementia doesn&rsquo;t make a dementia drug “approved for ALS”.
+          </p>
+          <p>
+            In a target search each drug is compared against its own approvals. A trial counts as off-label when the approved drugs it tests are not approved for its condition. Trials
+            that test only unapproved drugs are development, not repurposing, and get no approval label.
           </p>
         </Section>
 
@@ -186,7 +198,7 @@ export default function Methodology() {
             </li>
             <li>
               <A href="https://platform.opentargets.org/">Open Targets Platform</A>. Its own data is CC0; the drug records it serves come from ChEMBL and other sources and keep their
-              licences. Used live for drug identity and approvals.
+              licences. Used live for drug identity, approvals, and the drugs acting on a target.
             </li>
             <li>
               <A href="https://www.ebi.ac.uk/chembl/">ChEMBL</A>, EMBL-EBI. CC BY-SA 3.0. The origin of the drug records, and queried directly when Open Targets is unavailable. Used

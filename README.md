@@ -2,7 +2,7 @@
 
 **Has this drug repurposing idea already been tried?**
 
-TrialTrace takes a drug, a disease, or both, and builds an evidence dossier from every registered interventional trial: what was tested, how far it got, how each trial ended, and why. The aim is to stop people re-running experiments that already failed, and to surface the ones that never got a fair answer.
+TrialTrace takes a drug (or a drug target), a disease, or both, and builds an evidence dossier from every registered interventional trial: what was tested, how far it got, how each trial ended, and why. The aim is to stop people re-running experiments that already failed, and to surface the ones that never got a fair answer.
 
 > **Research use only.** TrialTrace summarises public registry records. It is not medical advice and must not be used for clinical decisions.
 
@@ -21,6 +21,7 @@ TrialTrace does that reading for you, with deterministic rules you can audit:
 ## Features
 
 - A single search box: a drug and a disease, a drug alone (where it was tried), or a disease alone (which drugs were tried for it).
+- **Search by target.** Type a gene or protein such as `PCSK9` or `GLP1R` instead of a drug, and the dossier covers every drug Open Targets lists as acting on it: where they were tried, or (with a disease) which of them were tried for it. Ambiguous names like "AMPK" offer the targets they could mean.
 - Results stream in live, in about 1–8 seconds depending on the query size.
 - A plain-language headline, an outcome bar and key numbers. Click any part to filter.
 - **Landscape view**: trials grouped by disease (or by drug), with approval status, outcome mix, furthest phase, participant counts and years.
@@ -34,6 +35,7 @@ TrialTrace does that reading for you, with deterministic rules you can audit:
 
 ```
 query ──► Open Targets (ChEMBL as backup): identity, salts, approved indications, mechanism
+      │     (a target: every drug acting on it, each with its synonyms and approvals)
       └─► ClinicalTrials.gov API v2: interventional trials (with synonym expansion)
                 │
                 ▼
@@ -70,7 +72,7 @@ Drug identities and approvals come from Open Targets, which answers in a second 
 | Source | Used for | Licence |
 | --- | --- | --- |
 | [ClinicalTrials.gov API v2](https://clinicaltrials.gov/data-api/api) (U.S. NLM) | Trials, arms, stop reasons, posted results, linked PubMed IDs | Public domain |
-| [Open Targets Platform](https://platform.opentargets.org/) | Drug identity, salts, approved indications, mechanisms (ChEMBL's drug records) | CC0 for Open Targets' own data; source records keep their licences |
+| [Open Targets Platform](https://platform.opentargets.org/) | Drug identity, salts, approved indications, mechanisms (ChEMBL's drug records); the drugs acting on a target | CC0 for Open Targets' own data; source records keep their licences |
 | [ChEMBL](https://www.ebi.ac.uk/chembl/) (EMBL-EBI) | Origin of the drug records; queried directly when Open Targets is unavailable | CC BY-SA 3.0 (queried live, with attribution; no derived database is redistributed) |
 | [PubMed](https://pubmed.ncbi.nlm.nih.gov/) via [NCBI E-utilities](https://www.ncbi.nlm.nih.gov/books/NBK25497/) (U.S. NLM) | Papers citing the NCT number of trials with no results or linked paper | NLM terms; only citations and PMIDs are shown, linking back to PubMed |
 | [MeSH](https://www.nlm.nih.gov/mesh/) (U.S. NLM) | Condition codes, hierarchy, therapeutic areas | NLM terms |
@@ -99,7 +101,7 @@ No environment variables are required. The optional ones are documented in [`.en
 | --- | --- |
 | `npm run dev` | Development server |
 | `npm run build` / `npm start` | Production build and server |
-| `npm test` | Unit tests (classifier, verdict rules, role detection, p-value parsing, approval matching, Open Targets and PubMed clients) |
+| `npm test` | Unit tests (classifier, verdict rules, role detection, p-value parsing, approval matching, headlines, Open Targets and PubMed clients) |
 | `npm run eval` | Scores the classifier against the Open Targets dataset (downloads a pinned 1.9 MB file once). `EVAL_WRITE=1` updates the published results |
 | `npm run typecheck` | TypeScript check |
 | `npm run lint` | ESLint |
@@ -111,7 +113,7 @@ eval/                   Classifier evaluation against expert-labelled data
 src/
   app/                  Next.js App Router pages and API routes
     api/dossier/        Streams a dossier as NDJSON
-    api/suggest/        Autocomplete (proxies the registry's suggest endpoint)
+    api/suggest/        Autocomplete: the registry's drug and condition terms, Open Targets' targets
     methodology/        Rules and limitations, generated from code constants
     search/             Results page
   components/           UI (search sentence, outcome bar, results views)
@@ -143,7 +145,7 @@ Every pull request runs the typecheck, lint and unit tests on GitHub Actions ([`
 - A fresh, hand-labelled set of recent stop reasons, to tune against without touching the held-out half, aimed at cutting false "never answered" labels.
 - More registries: EU CTR/CTIS and WHO ICTRP.
 - PubMed search for trials whose papers don't cite the NCT number.
-- Search by target or mechanism ("everything tried that hits this target").
+- Search by mechanism ("every PCSK9 inhibitor", not every drug binding PCSK9).
 - Daily snapshots, so dossiers can be reproduced exactly and comparisons are faster.
 
 ## Licence
