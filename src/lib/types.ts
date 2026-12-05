@@ -273,8 +273,8 @@ export interface Dossier {
   drug: DrugIdentity | null;
   /** Target searches: the target and the drugs that were searched. */
   target: TargetIdentity | null;
-  /** Drug searches: the "drug" is really a target's name, so a target search would answer better. */
-  targetHint: { symbol: string; name: string } | null;
+  /** The drug field named a target, not a drug ("EGFR"), so it was searched as the target. */
+  switchedToTarget: boolean;
   conditionResolved: MeshTerm | null;
   trials: AssessedTrial[];
   coverage: Coverage[];

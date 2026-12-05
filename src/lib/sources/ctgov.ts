@@ -66,6 +66,8 @@ export interface SearchParams {
   drugInterventionsOnly?: boolean;
   maxStudies: number;
   onPage?: (retrieved: number, total: number | null) => void;
+  /** Stops paging (the page in flight still finishes). */
+  signal?: AbortSignal;
 }
 
 export interface SearchResult {
@@ -94,6 +96,7 @@ export async function searchTrials(p: SearchParams): Promise<SearchResult> {
   let total: number | null = null;
   let token: string | undefined;
   do {
+    if (p.signal?.aborted) throw new Error("search abandoned");
     const url = token ? `${BASE}?${qs({ ...baseParams, pageToken: token })}` : firstUrl;
     const page = await getJson<RawPage>("ClinicalTrials.gov", url, 30_000);
     if (typeof page.totalCount === "number") total = page.totalCount;

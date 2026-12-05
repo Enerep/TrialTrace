@@ -21,8 +21,8 @@ export const LIMITS: Record<QueryMode, number> = { pair: 1000, drug: 3000, condi
 const DRUG_DEADLINE_MS = { drug: 8_000, batch: 12_000 } as const;
 /** A target search can't start without its drug list, so it waits a little longer for it. */
 const TARGET_DEADLINE_MS = 12_000;
-/** Checking whether an unknown drug name is a target: only a hint, so it never holds the search up for long. */
-const HINT_DEADLINE_MS = 3_000;
+/** Checking whether an unknown drug name is a target: it never holds the search up for long. */
+const AS_TARGET_DEADLINE_MS = 3_000;
 const DRUG_SOURCES = "Open Targets and ChEMBL";
 /** PubMed normally answers in 1–3 s, even for a thousand trials. */
 const PAPERS_DEADLINE_MS = 8_000;
@@ -76,27 +76,36 @@ export async function buildDossier(
         return null;
       })
     : Promise.resolve(null);
-  // A drug name nobody knows may be a target ("EGFR"): offer the target search instead.
-  const hintPromise = drugPromise.then((d) => (drugQ && !d && !lookupFailed ? targetHint(drugQ) : null));
-
-  // 2. Registry search
+  // 2. Registry search (in parallel with the drug lookup)
   progress("registry", "Querying ClinicalTrials.gov");
   const versionPromise = getRegistryVersion();
-  const search = await searchTrials({
+  const registryStop = new AbortController();
+  const searchPromise = searchTrials({
     drug: target ? registryQuery(target.drugs) : drugQ,
     condition: condQ,
     drugInterventionsOnly: mode === "condition",
     maxStudies: LIMITS[mode],
-    onPage: (n, total) => progress("registry", `Retrieved ${n.toLocaleString("en-US")}${total ? ` of ${total.toLocaleString("en-US")}` : ""} trials`),
+    signal: registryStop.signal,
+    onPage: (n, total) => {
+      if (!registryStop.signal.aborted) progress("registry", `Retrieved ${n.toLocaleString("en-US")}${total ? ` of ${total.toLocaleString("en-US")}` : ""} trials`);
+    },
   }).catch((e: unknown) => {
     throw e instanceof UpstreamError ? e : new UpstreamError("ClinicalTrials.gov", (e as Error).message);
   });
+
+  // A name Open Targets doesn't know as a drug but does know as a target ("EGFR") was meant as the
+  // target: search every drug acting on it instead. A real drug name always wins ("insulin").
+  drug = await drugPromise;
+  if (drugQ && !drug && !lookupFailed && (await namesTarget(drugQ))) {
+    registryStop.abort();
+    searchPromise.catch(() => {}); // abandoned
+    const asTarget = (d: Dossier): Dossier => ({ ...d, switchedToTarget: true });
+    return asTarget(await buildDossier({ target: drugQ, condition: condQ }, progress, (preview) => onPreview(asTarget(preview))));
+  }
+  const search = await searchPromise;
   const version = await versionPromise;
 
-  drug = await drugPromise;
-  const hint = await hintPromise;
-  // A target hint is shown on its own (with a link to the target search), so it replaces the not-found warning.
-  if (drugQ && !drug && !lookupFailed && !hint) warnings.push(`“${drugQ}” was not found in Open Targets. Trials were matched by name only, and approval status is unknown.`);
+  if (drugQ && !drug && !lookupFailed) warnings.push(`“${drugQ}” was not found in Open Targets. Trials were matched by name only, and approval status is unknown.`);
   if (drug && drug.maxPhase !== null && drug.maxPhase < 4) {
     warnings.push(`${drug.name} is not an approved drug according to ${drug.source} (max phase ${drug.maxPhase}), so these trials are development attempts, not repurposing.`);
   }
@@ -231,7 +240,7 @@ export async function buildDossier(
     query: { drug: drugQ, condition: condQ, target: targetQ },
     drug,
     target,
-    targetHint: hint,
+    switchedToTarget: false,
     conditionResolved: resolvedCondition,
     trials,
     coverage,
@@ -466,13 +475,13 @@ export class TargetNotFound extends Error {
 
 const listOr = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} or ${xs[xs.length - 1]}` : xs.join(""));
 
-/** If an unknown drug name is exactly a target's symbol, name or unique synonym, the target. Never throws. */
-async function targetHint(query: string): Promise<{ symbol: string; name: string } | null> {
+/** Is the text exactly a target's symbol, name or unique synonym, with drugs to search? Never throws. */
+async function namesTarget(query: string): Promise<boolean> {
   try {
-    const match: TargetMatch = await withDeadline(resolveTargetCached(query.toLowerCase()), HINT_DEADLINE_MS, "Open Targets");
-    return match.target && match.target.drugs.length > 0 ? { symbol: match.target.symbol, name: match.target.name } : null;
+    const match: TargetMatch = await withDeadline(resolveTargetCached(query.toLowerCase()), AS_TARGET_DEADLINE_MS, "Open Targets");
+    return !!match.target && match.target.drugs.length > 0;
   } catch {
-    return null;
+    return false;
   }
 }
 

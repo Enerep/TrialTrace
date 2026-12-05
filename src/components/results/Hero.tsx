@@ -1,7 +1,6 @@
 "use client";
 
-import Link from "next/link";
-import { AlertTriangle, ArrowRight, Info } from "lucide-react";
+import { AlertTriangle, Info } from "lucide-react";
 import type { AssessedTrial, Dossier, DrugRole, Verdict } from "@/lib/types";
 import { actualParticipants, countVerdicts, familyCounts, groupsByDrug, phaseName, phaseRank, type Headline } from "@/lib/analyze";
 import { VERDICT_META, VERDICT_ORDER } from "@/lib/classify/verdict";
@@ -65,17 +64,13 @@ export function Hero({
         </span>
       </div>
 
-      {d.targetHint && (
-        <Link
-          href={`/search?${new URLSearchParams({ target: d.targetHint.symbol, ...(d.query.condition ? { condition: d.query.condition } : {}) })}`}
-          className="group mb-5 flex items-center gap-3 rounded-xl border border-accent/30 bg-accent/5 px-4 py-3 text-sm text-ink-2 hover:border-accent/60"
-        >
+      {d.switchedToTarget && d.target && (
+        <p className="mb-5 flex gap-2.5 rounded-xl border border-accent/30 bg-accent/5 px-4 py-3 text-sm text-ink-2">
+          <Info size={16} className="mt-0.5 shrink-0 text-accent" />
           <span>
-            <span className="font-medium text-ink">“{d.query.drug}” is a target</span> ({d.targetHint.name}), not a drug, so these are trials that mention it by name.{" "}
-            <span className="font-medium text-accent group-hover:underline">See every drug acting on {d.targetHint.symbol}</span>
+            <span className="font-medium text-ink">“{d.query.target}” is a target</span> ({d.target.name}), not a drug, so it was searched as a target: every drug acting on it.
           </span>
-          <ArrowRight size={16} className="ml-auto shrink-0 text-accent" />
-        </Link>
+        </p>
       )}
 
       <h1 className="font-serif text-[clamp(1.9rem,3.6vw,3rem)] leading-[1.1] tracking-tight">{head.title}</h1>
