@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { ArrowRight, ChevronDown, Search } from "lucide-react";
 import type { Dossier } from "@/lib/types";
-import { familyCounts, phaseName, type Group } from "@/lib/analyze";
+import { familyCounts, groupsByDrug, phaseName, type Group } from "@/lib/analyze";
 import { VERDICT_META } from "@/lib/classify/verdict";
 import { VerdictBar, VerdictDot } from "../VerdictBar";
 import { fmt } from "../tokens";
@@ -12,7 +12,7 @@ type Sort = "trials" | "open" | "against" | "recent" | "phase";
 type ApprovalFilter = "all" | "repurposing" | "approved" | "unknown";
 
 function badgeFor(d: Dossier, g: Group): { text: string; color: string } | null {
-  if (d.mode === "condition") {
+  if (groupsByDrug(d)) {
     if (g.approval === "exact") return { text: "Approved for this", color: "var(--v-silent)" };
     if (g.approval === "narrower") return { text: "Approved for a related condition", color: "var(--v-null)" };
     if (g.approvedAnywhere && g.approval === "none") return { text: "Repurposing", color: "var(--v-not-tested)" };
@@ -26,7 +26,7 @@ function badgeFor(d: Dossier, g: Group): { text: string; color: string } | null 
 }
 
 function bucket(d: Dossier, g: Group): Exclude<ApprovalFilter, "all"> {
-  if (d.mode === "condition") {
+  if (groupsByDrug(d)) {
     if (g.approvedAnywhere && g.approval === "none") return "repurposing";
     if (g.approval === "exact" || g.approval === "narrower") return "approved";
     return "unknown";
@@ -82,7 +82,7 @@ export function Landscape({
     return [...filtered].sort(sorters[sort]);
   }, [groups, q, approval, area, sort, d]);
 
-  const noun = d.mode === "condition" ? "drug" : "condition";
+  const noun = groupsByDrug(d) ? "drug" : "condition";
 
   return (
     <div>
@@ -91,7 +91,7 @@ export function Landscape({
           {(
             [
               ["all", "All"],
-              ["repurposing", d.mode === "condition" ? "Repurposing" : "Off-label"],
+              ["repurposing", groupsByDrug(d) ? "Repurposing" : "Off-label"],
               ["approved", "Approved"],
               ["unknown", "Unmapped"],
             ] as [ApprovalFilter, string][]
@@ -113,7 +113,7 @@ export function Landscape({
         <select
           value={area}
           onChange={(e) => setArea(e.target.value)}
-          className={`rounded-lg border border-line bg-card px-2.5 py-1.5 text-sm ${d.mode === "condition" ? "hidden" : ""}`}
+          className={`rounded-lg border border-line bg-card px-2.5 py-1.5 text-sm ${groupsByDrug(d) ? "hidden" : ""}`}
           aria-label="Therapeutic area"
         >
           <option value="all">All areas</option>
@@ -171,7 +171,7 @@ export function Landscape({
                             {badge.text}
                           </span>
                         )}
-                        {d.mode !== "condition" && <span className="truncate">{g.area}</span>}
+                        {!groupsByDrug(d) && <span className="truncate">{g.area}</span>}
                       </span>
                     </span>
                   </span>

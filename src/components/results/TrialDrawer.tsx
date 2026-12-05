@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Check, Copy, X } from "lucide-react";
 import type { AssessedTrial, Dossier } from "@/lib/types";
-import { phaseLabel } from "@/lib/analyze";
+import { groupsByDrug, phaseLabel } from "@/lib/analyze";
 import { ctgovStudyUrl, pubmedUrl } from "@/lib/links";
 import { REASON_LABEL } from "@/lib/classify/stopReasons";
 import { StopReasonText, ReasonChips } from "../StopReasonText";
@@ -99,8 +99,8 @@ export function TrialDrawer({ trial: t, dossier: d, onClose }: { trial: Assessed
             </dl>
           </Section>
 
-          {d.mode !== "condition" && (
-            <Section title={`Role of ${d.drug?.name ?? d.query.drug}`}>
+          {!groupsByDrug(d) && (
+            <Section title={`Role of ${d.target ? `drugs acting on ${d.target.symbol}` : (d.drug?.name ?? d.query.drug)}`}>
               <p className="text-sm text-ink-2">
                 <span className="font-medium text-ink">{ROLE_LABEL[t.role]}.</span> {t.roleNote}
                 {t.approval && <> · {APPROVAL_META[t.approval].label}.</>}
@@ -123,7 +123,7 @@ export function TrialDrawer({ trial: t, dossier: d, onClose }: { trial: Assessed
                 </li>
               ))}
             </ul>
-            {d.mode === "condition" && t.drugs.length > 0 && (
+            {t.drugs.length > 0 && (
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {t.drugs.map((x) => (
                   <span key={x.key} className="rounded-md bg-paper-2 px-2 py-0.5 text-xs text-ink-2">

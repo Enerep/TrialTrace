@@ -1,13 +1,22 @@
 "use client";
 
-import { AlertTriangle, Info } from "lucide-react";
+import Link from "next/link";
+import { AlertTriangle, ArrowRight, Info } from "lucide-react";
 import type { AssessedTrial, Dossier, DrugRole, Verdict } from "@/lib/types";
-import { actualParticipants, countVerdicts, familyCounts, phaseName, phaseRank, type Headline } from "@/lib/analyze";
+import { actualParticipants, countVerdicts, familyCounts, groupsByDrug, phaseName, phaseRank, type Headline } from "@/lib/analyze";
 import { VERDICT_META, VERDICT_ORDER } from "@/lib/classify/verdict";
 import { VerdictBar, VerdictDot } from "../VerdictBar";
 import { ROLE_LABEL, fmt } from "../tokens";
 
 const ROLES: DrugRole[] = ["investigational", "background", "comparator", "unmatched"];
+
+const MODE_LABEL: Record<Dossier["mode"], string> = {
+  pair: "Drug × disease",
+  drug: "Drug landscape",
+  condition: "Disease landscape",
+  target: "Target landscape",
+  target_pair: "Target × disease",
+};
 
 export function Hero({
   dossier: d,
@@ -32,7 +41,7 @@ export function Hero({
 
   const answerBadge =
     head.answer === "yes"
-      ? { text: d.mode === "pair" ? "Tried before" : "Evidence found", color: "var(--v-not-tested)" }
+      ? { text: d.mode === "pair" || d.mode === "target_pair" ? "Tried before" : "Evidence found", color: "var(--v-not-tested)" }
       : head.answer === "not_as_test"
         ? { text: "Not as the tested drug", color: "var(--v-null)" }
         : { text: "No registered trials found", color: "var(--v-silent)" };
@@ -45,10 +54,29 @@ export function Hero({
           {answerBadge.text}
         </span>
         <span className="text-muted">
-          {d.mode === "pair" ? "Drug × disease" : d.mode === "drug" ? "Drug landscape" : "Disease landscape"}
+          {MODE_LABEL[d.mode]}
+          {d.target && (
+            <>
+              {" "}
+              · {d.target.symbol}, {d.target.name}
+            </>
+          )}
           {d.conditionResolved && d.query.condition && d.conditionResolved.term.toLowerCase() !== d.query.condition.toLowerCase() && <> · matched MeSH “{d.conditionResolved.term}”</>}
         </span>
       </div>
+
+      {d.targetHint && (
+        <Link
+          href={`/search?${new URLSearchParams({ target: d.targetHint.symbol, ...(d.query.condition ? { condition: d.query.condition } : {}) })}`}
+          className="group mb-5 flex items-center gap-3 rounded-xl border border-accent/30 bg-accent/5 px-4 py-3 text-sm text-ink-2 hover:border-accent/60"
+        >
+          <span>
+            <span className="font-medium text-ink">“{d.query.drug}” is a target</span> ({d.targetHint.name}), not a drug, so these are trials that mention it by name.{" "}
+            <span className="font-medium text-accent group-hover:underline">See every drug acting on {d.targetHint.symbol}</span>
+          </span>
+          <ArrowRight size={16} className="ml-auto shrink-0 text-accent" />
+        </Link>
+      )}
 
       <h1 className="font-serif text-[clamp(1.9rem,3.6vw,3rem)] leading-[1.1] tracking-tight">{head.title}</h1>
 
@@ -99,10 +127,10 @@ export function Hero({
         </div>
       )}
 
-      {d.mode !== "condition" && d.trials.length > 0 && (
+      {!groupsByDrug(d) && d.trials.length > 0 && (
         <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-muted">
           <Info size={13} />
-          Counting trials where {d.drug?.name ?? d.query.drug} is:
+          Counting trials where {d.target ? `a drug acting on ${d.target.symbol}` : (d.drug?.name ?? d.query.drug)} is:
           {ROLES.map((r) =>
             roleCounts[r] ? (
               <label key={r} className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 transition ${roles.includes(r) ? "border-ink bg-ink text-paper" : "border-line bg-card text-ink-2 hover:border-line-2"}`}>

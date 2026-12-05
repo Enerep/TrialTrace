@@ -6,23 +6,44 @@ import { ArrowRight, Search } from "lucide-react";
 
 type Kind = "drug" | "condition";
 
+/** A suggestion. Targets carry their full name, shown beside the symbol. */
+interface Item {
+  label: string;
+  target?: { symbol: string; name: string };
+}
+
+const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+/**
+ * Suggestions from /api/suggest. The drug field also offers targets: they arrive separately
+ * (Open Targets is slower than the registry's dictionary), below the drugs, except a target
+ * whose symbol is exactly what was typed, which goes first.
+ */
 function useSuggestions(kind: Kind, q: string, enabled: boolean) {
-  const [items, setItems] = useState<string[]>([]);
+  const [items, setItems] = useState<{ q: string; names: string[]; targets: Item["target"][] }>({ q: "", names: [], targets: [] });
   useEffect(() => {
-    if (!enabled || q.trim().length < 2) return;
+    const text = q.trim();
+    if (!enabled || text.length < 2) return;
     const ctrl = new AbortController();
-    const t = setTimeout(() => {
-      fetch(`/api/suggest?kind=${kind}&q=${encodeURIComponent(q.trim())}`, { signal: ctrl.signal })
+    const get = <T,>(k: string) =>
+      fetch(`/api/suggest?kind=${k}&q=${encodeURIComponent(text)}`, { signal: ctrl.signal })
         .then((r) => (r.ok ? r.json() : []))
-        .then((xs: string[]) => setItems(xs))
-        .catch(() => {});
+        .catch(() => []) as Promise<T[]>;
+    const t = setTimeout(() => {
+      get<string>(kind).then((names) => !ctrl.signal.aborted && setItems((s) => ({ q: text, names, targets: s.q === text ? s.targets : [] })));
+      if (kind === "drug") get<NonNullable<Item["target"]>>("target").then((targets) => !ctrl.signal.aborted && setItems((s) => ({ q: text, names: s.q === text ? s.names : [], targets })));
     }, 140);
     return () => {
       clearTimeout(t);
       ctrl.abort();
     };
   }, [kind, q, enabled]);
-  return enabled && q.trim().length >= 2 ? items : [];
+  if (!enabled || q.trim().length < 2) return [];
+  const want = key(q);
+  const targets = items.targets.filter((x): x is NonNullable<Item["target"]> => !!x).map((t) => ({ label: t.symbol, target: t }));
+  const exact = targets.filter((t) => key(t.label) === want);
+  const names = items.names.map((label) => ({ label })).slice(0, targets.length ? 6 : 8);
+  return [...exact, ...names, ...targets.filter((t) => !exact.includes(t))] as Item[];
 }
 
 function AutoField({
@@ -33,10 +54,16 @@ function AutoField({
   size,
   inputRef,
   onSubmit,
+  onPickTarget,
+  badge,
 }: {
   kind: Kind;
   value: string;
   onChange: (v: string) => void;
+  /** Drug field: a target suggestion was picked. */
+  onPickTarget?: (t: { symbol: string; name: string }) => void;
+  /** Shown inside the field, e.g. "target". */
+  badge?: string;
   placeholder: string;
   size: "hero" | "compact";
   inputRef?: React.RefObject<HTMLInputElement | null>;
@@ -48,8 +75,9 @@ function AutoField({
   const items = useSuggestions(kind, value, open);
   const show = open && items.length > 0;
 
-  const pick = (s: string) => {
-    onChange(s);
+  const pick = (item: Item) => {
+    onChange(item.label);
+    if (item.target) onPickTarget?.(item.target);
     setOpen(false);
     setActive(-1);
   };
@@ -71,7 +99,7 @@ function AutoField({
         aria-expanded={show}
         aria-controls={`${id}-list`}
         aria-autocomplete="list"
-        aria-label={kind === "drug" ? "Drug" : "Disease or condition"}
+        aria-label={kind === "drug" ? "Drug or target" : "Disease or condition"}
         autoComplete="off"
         spellCheck={false}
         size={1}
@@ -110,6 +138,11 @@ function AutoField({
           }
         }}
       />
+      {badge && (
+        <span className={`pointer-events-none select-none rounded bg-accent/10 font-sans text-[10px] font-semibold uppercase not-italic tracking-wide text-accent ${hero ? "absolute -top-1 right-0 px-1 py-px" : "absolute right-1.5 top-1/2 -translate-y-1/2 px-1 py-0.5"}`}>
+          {badge}
+        </span>
+      )}
       {show && (
         <ul
           id={`${id}-list`}
@@ -118,7 +151,7 @@ function AutoField({
         >
           {items.map((s, i) => (
             <li
-              key={s}
+              key={`${s.target ? "t" : "n"}:${s.label}`}
               role="option"
               aria-selected={i === active}
               onMouseDown={(e) => {
@@ -126,9 +159,15 @@ function AutoField({
                 pick(s);
               }}
               onMouseEnter={() => setActive(i)}
-              className={`cursor-pointer px-3 py-2 ${i === active ? "bg-paper-2 text-ink" : "text-ink-2"}`}
+              className={`flex cursor-pointer items-baseline gap-2 px-3 py-2 ${i === active ? "bg-paper-2 text-ink" : "text-ink-2"}`}
             >
-              {s}
+              <span className="shrink-0">{s.label}</span>
+              {s.target && (
+                <>
+                  <span className="min-w-0 truncate text-xs text-muted">{s.target.name}</span>
+                  <span className="ml-auto shrink-0 rounded bg-accent/10 px-1 py-px text-[10px] font-semibold uppercase tracking-wide text-accent">Target</span>
+                </>
+              )}
             </li>
           ))}
         </ul>
@@ -137,9 +176,22 @@ function AutoField({
   );
 }
 
-export function SearchSentence({ initialDrug = "", initialCondition = "", size = "hero" }: { initialDrug?: string; initialCondition?: string; size?: "hero" | "compact" }) {
+export function SearchSentence({
+  initialDrug = "",
+  initialTarget = "",
+  initialCondition = "",
+  size = "hero",
+}: {
+  initialDrug?: string;
+  initialTarget?: string;
+  initialCondition?: string;
+  size?: "hero" | "compact";
+}) {
   const router = useRouter();
-  const [drug, setDrug] = useState(initialDrug);
+  const [drug, setDrug] = useState(initialTarget || initialDrug);
+  // The first field holds a target when its text is still the symbol that was picked (or came from the URL).
+  const [picked, setPicked] = useState<{ symbol: string; name: string | null } | null>(initialTarget ? { symbol: initialTarget, name: null } : null);
+  const isTarget = !!picked && key(drug) === key(picked.symbol);
   const [condition, setCondition] = useState(initialCondition);
   const [nudge, setNudge] = useState(false);
   const drugRef = useRef<HTMLInputElement>(null);
@@ -167,7 +219,7 @@ export function SearchSentence({ initialDrug = "", initialCondition = "", size =
       return;
     }
     const p = new URLSearchParams();
-    if (d) p.set("drug", d);
+    if (d) p.set(isTarget ? "target" : "drug", d);
     if (c) p.set("condition", c);
     router.push(`/search?${p}`);
   };
@@ -182,7 +234,17 @@ export function SearchSentence({ initialDrug = "", initialCondition = "", size =
         className="flex w-full max-w-2xl items-center gap-1 rounded-lg border border-line bg-card pl-2 shadow-sm focus-within:border-accent"
       >
         <Search size={15} className="shrink-0 text-muted" />
-        <AutoField kind="drug" value={drug} onChange={setDrug} placeholder="Drug" size="compact" inputRef={drugRef} onSubmit={submit} />
+        <AutoField
+          kind="drug"
+          value={drug}
+          onChange={setDrug}
+          onPickTarget={setPicked}
+          badge={isTarget ? "target" : undefined}
+          placeholder="Drug or target"
+          size="compact"
+          inputRef={drugRef}
+          onSubmit={submit}
+        />
         <span className="shrink-0 text-xs text-muted">×</span>
         <AutoField kind="condition" value={condition} onChange={setCondition} placeholder="Disease" size="compact" onSubmit={submit} />
         <button type="submit" className="m-1 shrink-0 rounded-md bg-ink px-3 py-1 text-xs font-medium text-paper hover:opacity-90">
@@ -201,7 +263,19 @@ export function SearchSentence({ initialDrug = "", initialCondition = "", size =
       className="w-full"
     >
       <div className={`font-serif text-[clamp(2rem,5.4vw,4.25rem)] leading-[1.25] tracking-tight text-ink transition-transform ${nudge ? "animate-pulse" : ""}`}>
-        Has <AutoField kind="drug" value={drug} onChange={setDrug} placeholder="any drug" size="hero" inputRef={drugRef} onSubmit={submit} /> been tried for{" "}
+        Has{" "}
+        <AutoField
+          kind="drug"
+          value={drug}
+          onChange={setDrug}
+          onPickTarget={setPicked}
+          badge={isTarget ? "target" : undefined}
+          placeholder="any drug"
+          size="hero"
+          inputRef={drugRef}
+          onSubmit={submit}
+        />{" "}
+        been tried for{" "}
         <AutoField kind="condition" value={condition} onChange={setCondition} placeholder="any disease" size="hero" onSubmit={submit} />?
       </div>
       <div className="mt-8 flex flex-wrap items-center justify-center gap-x-6 gap-y-3">
@@ -213,7 +287,11 @@ export function SearchSentence({ initialDrug = "", initialCondition = "", size =
           <ArrowRight size={18} className="transition group-hover:translate-x-0.5" />
         </button>
         <p className="max-w-md text-left text-sm text-muted">
-          Fill in one or both. Drug only maps every indication it was tried in. Disease only lists every drug tried for it.{" "}
+          {isTarget ? (
+            <>Searching every drug that acts on {picked?.name ? `${picked.symbol} (${picked.name})` : picked?.symbol}. </>
+          ) : (
+            <>Fill in one or both. A drug alone maps every indication it was tried in; type a target like PCSK9 to cover every drug acting on it. A disease alone lists every drug tried for it. </>
+          )}
           <kbd className="rounded border border-line bg-card px-1.5 py-0.5 font-mono text-[11px]">/</kbd> focuses search.
         </p>
       </div>

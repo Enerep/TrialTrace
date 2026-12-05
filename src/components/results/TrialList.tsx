@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { FileText, Search, X } from "lucide-react";
 import type { AssessedTrial, Dossier, Verdict } from "@/lib/types";
-import { countVerdicts, phaseLabel, phaseRank, type Group } from "@/lib/analyze";
+import { countVerdicts, groupsByDrug, phaseLabel, phaseRank, type Group } from "@/lib/analyze";
 import { VERDICT_META, VERDICT_ORDER } from "@/lib/classify/verdict";
 import { StopReasonText } from "../StopReasonText";
 import { VerdictChip, VerdictDot } from "../VerdictBar";
@@ -77,7 +77,7 @@ export function TrialList({
     <div>
       {group && (
         <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-line bg-card py-1 pl-3 pr-1 text-sm">
-          <span className="text-muted">{d.mode === "condition" ? "Drug" : "Condition"}:</span>
+          <span className="text-muted">{groupsByDrug(d) ? "Drug" : "Condition"}:</span>
           <span className="font-medium">{group.label}</span>
           <button onClick={clearGroup} className="rounded-full p-1 hover:bg-paper-2" aria-label="Clear group filter">
             <X size={14} />
@@ -224,9 +224,10 @@ export function TrialCard({ trial: t, dossier: d, onOpen }: { trial: AssessedTri
       <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted">
         <span className="truncate">{t.conditions.slice(0, 3).join(", ")}</span>
         {t.sponsor && <span className="truncate">· {t.sponsor}</span>}
-        {d.mode !== "condition" && t.role !== "investigational" && <Tag>{ROLE_LABEL[t.role]}</Tag>}
-        {d.mode !== "condition" && t.approval && t.approval !== "none" && <Tag>{APPROVAL_META[t.approval].short}</Tag>}
-        {d.mode === "condition" &&
+        {!groupsByDrug(d) && t.role !== "investigational" && <Tag>{ROLE_LABEL[t.role]}</Tag>}
+        {!groupsByDrug(d) && t.approval && t.approval !== "none" && <Tag>{APPROVAL_META[t.approval].short}</Tag>}
+        {/* Condition and target searches: which drugs were tested. */}
+        {t.drugs.length > 0 &&
           t.drugs
             .filter((x) => x.role === "investigational")
             .slice(0, 4)
