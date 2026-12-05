@@ -18,9 +18,9 @@ export const exportBaseName = (d: Dossier) =>
 const mdEscape = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
 const years = (t: AssessedTrial) => [t.startDate?.slice(0, 4), (t.completionDate ?? t.primaryCompletionDate)?.slice(0, 4)].filter(Boolean).join("–");
 
-/** Drug searches whose "drug" is really a target. */
-export const targetHintText = (d: Dossier) =>
-  `“${d.query.drug}” is a target (${d.targetHint?.name}), not a drug, so these are trials that mention it by name. A target search covers every drug acting on it.`;
+/** Drug searches whose "drug" was really a target, and were searched as one. */
+export const switchedText = (d: Dossier) =>
+  `“${d.query.target}” is a target (${d.target?.name}), not a drug, so it was searched as a target: every drug acting on it.`;
 
 export function toMarkdown(d: Dossier, roles: DrugRole[]): string {
   const h = headline(d, { roles });
@@ -34,7 +34,7 @@ export function toMarkdown(d: Dossier, roles: DrugRole[]): string {
   for (const s of h.sentences) out.push(`> - ${s}`);
   out.push("");
 
-  const caveats = [...(d.targetHint ? [targetHintText(d)] : []), ...d.warnings];
+  const caveats = [...(d.switchedToTarget ? [switchedText(d)] : []), ...d.warnings];
   if (caveats.length) {
     out.push("**Caveats**", "");
     for (const w of caveats) out.push(`- ${w}`);

@@ -118,7 +118,8 @@ function Loading({ subject, steps }: { subject: string; steps: Step[] }) {
             {steps.map((s, i) => {
               const done = i < steps.length - 1;
               return (
-                <li key={s.step} className="rise flex items-start gap-3">
+                // A step can come round again (a drug search that turns into a target search), so key by position.
+                <li key={i} className="rise flex items-start gap-3">
                   <span className="mt-0.5 grid size-5 place-items-center rounded-full border border-line bg-card">
                     {done ? <Check size={12} className="text-ink" /> : <Loader2 size={12} className="animate-spin text-accent" />}
                   </span>

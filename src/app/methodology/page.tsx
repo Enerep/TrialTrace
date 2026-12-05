@@ -54,7 +54,7 @@ export default function Methodology() {
             <b>Searching by target.</b> A target search (a gene or protein, such as PCSK9) starts from the drugs Open Targets lists as acting on it, its “drugs and clinical
             candidates”. Salts count as their parent drug, and up to {MAX_TARGET_DRUGS} drugs are kept, furthest-developed first. The registry is searched for any of their names, and each
             trial is then judged for every one of those drugs it names, exactly as in a drug search. A target alone is laid out like a drug search, by condition; a target with a disease
-            is laid out like a disease search, by drug. Two cautions: a drug that acts on several targets is listed under each of them (brigatinib, an ALK inhibitor, also appears
+            is laid out like a disease search, by drug. A drug search for a name Open Targets knows only as a target (“EGFR”) is run as a target search, and says so. Two cautions: a drug that acts on several targets is listed under each of them (brigatinib, an ALK inhibitor, also appears
             under EGFR), so some of its trials are about another target; and a trial that names a drug only by a development code Open Targets doesn&rsquo;t list is missed.
           </p>
         </Section>
